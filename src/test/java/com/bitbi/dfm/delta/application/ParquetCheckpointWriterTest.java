@@ -952,4 +952,56 @@ class ParquetCheckpointWriterTest {
     private static Value nullVal() {
         return Value.newBuilder().setIsNull(true).build();
     }
+
+    /**
+     * Issue #408 (R11): Bit BI decodes checkpoint snapshots with a reader that supports neither data
+     * page v2 nor the DELTA encodings, so the writer is pinned to {@code PARQUET_1_0} explicitly
+     * rather than by a library default a later parquet-mr may move. Read back from the footer of a
+     * written file: every column chunk uses only the v1 encodings — dictionary pages included, since
+     * a v2 writer would mark them {@code RLE_DICTIONARY}.
+     */
+    @Test
+    void writesOnlyParquetV1EncodingsSoBitBisDecoderCanReadTheSnapshot() throws Exception {
+        TableSchema schema = new TableSchema(List.of(
+                col("id", "bigint", false),
+                col("name", "varchar(50)", true),
+                col("amount", "numeric(10,2)", true),
+                col("price", "double precision", true),
+                col("active", "boolean", true)),
+                List.of("id"), List.of());
+        List<Map<String, Value>> rows = new ArrayList<>();
+        for (int id = 1; id <= 5_000; id++) {
+            Map<String, Value> row = new LinkedHashMap<>();
+            row.put("id", intVal(id));
+            row.put("name", Value.newBuilder().setStringValue("name-" + (id % 17)).build());
+            row.put("amount", decVal((id % 300) + ".25"));
+            row.put("price", dblVal(id * 1.5));
+            row.put("active", Value.newBuilder().setBoolValue(id % 2 == 0).build());
+            rows.add(row);
+        }
+        Path out = tempDir.resolve("v1-encodings.parquet");
+
+        ParquetCheckpointWriter.writeParquet(out, "t", schema, rows, Long.MAX_VALUE, ROW_GROUP_BYTES,
+                TestScratchLeases.unbounded());
+
+        java.util.Set<org.apache.parquet.column.Encoding> allowed = java.util.EnumSet.of(
+                org.apache.parquet.column.Encoding.PLAIN,
+                org.apache.parquet.column.Encoding.PLAIN_DICTIONARY,
+                org.apache.parquet.column.Encoding.RLE,
+                org.apache.parquet.column.Encoding.BIT_PACKED);
+        java.util.Set<org.apache.parquet.column.Encoding> seen =
+                java.util.EnumSet.noneOf(org.apache.parquet.column.Encoding.class);
+        try (org.apache.parquet.hadoop.ParquetFileReader reader =
+                     org.apache.parquet.hadoop.ParquetFileReader.open(new LocalInputFile(out))) {
+            for (org.apache.parquet.hadoop.metadata.BlockMetaData block : reader.getFooter().getBlocks()) {
+                for (org.apache.parquet.hadoop.metadata.ColumnChunkMetaData column : block.getColumns()) {
+                    seen.addAll(column.getEncodings());
+                }
+            }
+        }
+        assertTrue(seen.contains(org.apache.parquet.column.Encoding.PLAIN_DICTIONARY),
+                "the fixture is repetitive enough to be dictionary-encoded: " + seen);
+        assertTrue(allowed.containsAll(seen), "only Parquet v1 encodings may appear, but saw " + seen);
+    }
+
 }
