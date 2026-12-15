@@ -1,6 +1,7 @@
 package com.bitbi.dfm.delta.application;
 
 import com.bitbi.dfm.delta.domain.CheckpointBuildAbort;
+import com.bitbi.dfm.delta.domain.CheckpointDueSettlement;
 import com.bitbi.dfm.delta.domain.CheckpointRebuildOutcome;
 import com.bitbi.dfm.delta.domain.SiteEpoch;
 import com.bitbi.dfm.delta.domain.SiteSyncState;
@@ -24,9 +25,11 @@ import java.util.UUID;
 public class DeltaSyncStateService {
 
     private final SiteSyncStateRepository repository;
+    private final CheckpointDueService checkpointDueService;
 
-    public DeltaSyncStateService(SiteSyncStateRepository repository) {
+    public DeltaSyncStateService(SiteSyncStateRepository repository, CheckpointDueService checkpointDueService) {
         this.repository = repository;
+        this.checkpointDueService = checkpointDueService;
     }
 
     /**
@@ -296,6 +299,14 @@ public class DeltaSyncStateService {
                 .orElseGet(() -> SiteSyncState.initial(siteId));
         if (seq > state.getLastCheckpointSeq()) {
             state.recordCheckpoint(seq);
+            // Issue #408: a full session's request is served by whichever build reaches its seq, and
+            // is cleared by the very write that moves the pointer there. Every caller runs inside
+            // CheckpointEpochGuard.inEpoch, so the row is locked and its epoch is the build's.
+            Long forSeq = state.getCheckpointDueSeq();
+            LocalDateTime requestedAt = state.getCheckpointDueAt();
+            if (state.settleCheckpointDueIfCovered() == CheckpointDueSettlement.COVERED) {
+                checkpointDueService.onCovered(siteId, forSeq, seq, requestedAt);
+            }
             repository.save(state);
         }
     }

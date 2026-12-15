@@ -18,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
@@ -30,7 +31,8 @@ class DeltaSyncStateServiceTest {
     private static final UUID SITE = UUID.randomUUID();
 
     private final SiteSyncStateRepository repository = mock(SiteSyncStateRepository.class);
-    private final DeltaSyncStateService service = new DeltaSyncStateService(repository);
+    private final CheckpointDueService checkpointDueService = mock(CheckpointDueService.class);
+    private final DeltaSyncStateService service = new DeltaSyncStateService(repository, checkpointDueService);
 
     @Test
     void recordSchemaVersionPersistsAndIsReadBackByGetSyncState() {
@@ -81,6 +83,39 @@ class DeltaSyncStateServiceTest {
 
         assertEquals(80L, state.getLastCheckpointSeq(), "checkpoint pointer must not regress");
         verify(repository, never()).save(any());
+    }
+
+    // --- #408: the pointer write clears a covered checkpoint request ---
+
+    @Test
+    void recordCheckpointClearsARequestItCoversInTheSameWrite() {
+        SiteSyncState state = SiteSyncState.initial(SITE);
+        state.resetForRebaseline(0L);
+        state.requestCheckpoint(250L);
+        LocalDateTime requestedAt = state.getCheckpointDueAt();
+        when(repository.findBySiteId(SITE)).thenReturn(Optional.of(state));
+
+        service.recordCheckpoint(SITE, 250L);
+
+        assertEquals(250L, state.getLastCheckpointSeq());
+        assertFalse(state.hasCheckpointDue(), "the request is served by this checkpoint");
+        verify(repository).save(state);
+        verify(checkpointDueService).onCovered(SITE, 250L, 250L, requestedAt);
+    }
+
+    @Test
+    void recordCheckpointBelowTheRequestLeavesItStanding() {
+        // #374: a snapshot with a tail behind it is built in two ticks; an earlier pointer must not
+        // clear a request for a later seq.
+        SiteSyncState state = SiteSyncState.initial(SITE);
+        state.resetForRebaseline(0L);
+        state.requestCheckpoint(250L);
+        when(repository.findBySiteId(SITE)).thenReturn(Optional.of(state));
+
+        service.recordCheckpoint(SITE, 200L);
+
+        assertTrue(state.hasCheckpointDue());
+        verify(checkpointDueService, never()).onCovered(any(), anyLong(), anyLong(), any());
     }
 
     // --- B2: persistent rebaseline/rebuild request flags ---
