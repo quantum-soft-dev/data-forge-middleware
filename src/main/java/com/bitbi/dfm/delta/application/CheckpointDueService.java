@@ -1,5 +1,6 @@
 package com.bitbi.dfm.delta.application;
 
+import com.bitbi.dfm.delta.domain.ChangelogSegmentRepository;
 import com.bitbi.dfm.delta.domain.CheckpointDueSettlement;
 import com.bitbi.dfm.delta.domain.CheckpointDueTicket;
 import com.bitbi.dfm.delta.domain.SiteSyncState;
@@ -18,6 +19,7 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -39,14 +41,55 @@ public class CheckpointDueService {
     private static final Logger log = LoggerFactory.getLogger(CheckpointDueService.class);
 
     private final SiteSyncStateRepository repository;
+    private final ChangelogSegmentRepository segmentRepository;
     private final DeltaMetrics metrics;
     private final ApplicationEventPublisher events;
 
-    public CheckpointDueService(SiteSyncStateRepository repository, DeltaMetrics metrics,
-                                ApplicationEventPublisher events) {
+    public CheckpointDueService(SiteSyncStateRepository repository, ChangelogSegmentRepository segmentRepository,
+                                DeltaMetrics metrics, ApplicationEventPublisher events) {
         this.repository = repository;
+        this.segmentRepository = segmentRepository;
         this.metrics = metrics;
         this.events = events;
+    }
+
+    /**
+     * The site's standing request as a consumer should see it (issue #408): only a request of the
+     * site's current baseline epoch — a stale one names a baseline that is gone and is dropped by
+     * the next settle — and whether a build of the site is running right now.
+     *
+     * @param siteId the site
+     * @return the request, or empty when none stands
+     */
+    @Transactional(readOnly = true)
+    public Optional<PendingCheckpoint> pending(UUID siteId) {
+        return repository.findBySiteId(siteId)
+                .filter(SiteSyncState::hasCheckpointDue)
+                .filter(state -> state.getCheckpointDueEpoch() != null
+                        && state.getCheckpointDueEpoch() == state.getBaselineEpoch())
+                .map(state -> new PendingCheckpoint(state.getCheckpointDueSeq(), state.getCheckpointDueAt(),
+                        repository.isCheckpointClaimHeld(siteId)));
+    }
+
+    /**
+     * Whether the site has any committed record a checkpoint could be built from (issue #408).
+     *
+     * @param siteId the site
+     * @return {@code true} when at least one committed segment exists
+     */
+    @Transactional(readOnly = true)
+    public boolean hasCommittedHistory(UUID siteId) {
+        return segmentRepository.existsCommittedBySiteId(siteId);
+    }
+
+    /**
+     * A standing checkpoint request, as {@link #pending} answers it.
+     *
+     * @param forSeq   the seq the checkpoint must reach
+     * @param since    when the request was written (UTC)
+     * @param building whether a build of the site holds its claim right now
+     */
+    public record PendingCheckpoint(long forSeq, LocalDateTime since, boolean building) {
     }
 
     /**

@@ -113,6 +113,15 @@ public interface SiteSyncStateRepository {
     long countCheckpointDue();
 
     /**
+     * Whether a replica holds the site's checkpoint claim right now (issue #408): a live lease,
+     * by the database's own UTC clock — the clock the claim was taken by (#345).
+     *
+     * @param siteId site identifier
+     * @return {@code true} while a build, a prune or a forced rebuild of the site is running
+     */
+    boolean isCheckpointClaimHeld(UUID siteId);
+
+    /**
      * Take the site's checkpoint claim for {@code token} if it is free or its lease has lapsed
      * (issue #345). One statement in its own short transaction, timed by the database's clock so
      * replicas whose clocks disagree still agree on who holds the site. A site with no sync-state

@@ -57,6 +57,12 @@ public interface JpaSiteSyncStateRepository
     @Query("SELECT COUNT(s) FROM SiteSyncState s WHERE s.checkpointDueSeq IS NOT NULL")
     long countCheckpointDue();
 
+    @Override
+    @Query(nativeQuery = true, value = "SELECT EXISTS (SELECT 1 FROM site_sync_state WHERE site_id = :siteId "
+            + "AND checkpoint_claim_token IS NOT NULL AND checkpoint_claim_expires_at > "
+            + "CAST(current_timestamp AT TIME ZONE 'UTC' AS timestamp))")
+    boolean isCheckpointClaimHeld(@Param("siteId") UUID siteId);
+
     /**
      * Conditional single-statement take of the pending-wipe flag (issue #89): exactly one caller
      * gets the 1, so exactly one runs the Bit BI baseline recapture. The epoch predicate (issue

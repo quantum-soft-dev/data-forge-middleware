@@ -29,10 +29,12 @@ class CheckpointDueServiceTest {
     private static final UUID SITE = UUID.randomUUID();
 
     private final SiteSyncStateRepository repository = mock(SiteSyncStateRepository.class);
+    private final com.bitbi.dfm.delta.domain.ChangelogSegmentRepository segmentRepository =
+            mock(com.bitbi.dfm.delta.domain.ChangelogSegmentRepository.class);
     private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
     private final ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
     private final CheckpointDueService service =
-            new CheckpointDueService(repository, new DeltaMetrics(registry), events);
+            new CheckpointDueService(repository, segmentRepository, new DeltaMetrics(registry), events);
 
     private SiteSyncState rebaselinedRow() {
         SiteSyncState state = SiteSyncState.initial(SITE);
@@ -86,6 +88,40 @@ class CheckpointDueServiceTest {
         assertThat(registry.get("delta.checkpoint.due.wait").timer().count()).isEqualTo(1L);
         assertThat(registry.get("delta.checkpoint.due.wait").timer().totalTime(java.util.concurrent.TimeUnit.SECONDS))
                 .isGreaterThanOrEqualTo(29.0);
+    }
+
+    @Test
+    @DisplayName("a request of the current epoch is pending, with whether a build holds the site now")
+    void pendingRequest() {
+        SiteSyncState state = rebaselinedRow();
+        state.requestCheckpoint(250L);
+        when(repository.isCheckpointClaimHeld(SITE)).thenReturn(true);
+
+        assertThat(service.pending(SITE)).hasValueSatisfying(pending -> {
+            assertThat(pending.forSeq()).isEqualTo(250L);
+            assertThat(pending.since()).isEqualTo(state.getCheckpointDueAt());
+            assertThat(pending.building()).isTrue();
+        });
+    }
+
+    @Test
+    @DisplayName("a request of a discarded epoch is not shown as pending")
+    void staleRequestIsNotPending() {
+        SiteSyncState state = rebaselinedRow();
+        state.requestCheckpoint(250L);
+        org.springframework.test.util.ReflectionTestUtils.setField(state, "checkpointDueEpoch",
+                state.getBaselineEpoch() - 1);
+
+        assertThat(service.pending(SITE)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("no request, no row: nothing pending")
+    void nothingPending() {
+        rebaselinedRow();
+        assertThat(service.pending(SITE)).isEmpty();
+        when(repository.findBySiteId(SITE)).thenReturn(Optional.empty());
+        assertThat(service.pending(SITE)).isEmpty();
     }
 
     @Test
