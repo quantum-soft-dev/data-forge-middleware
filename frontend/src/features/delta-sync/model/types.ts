@@ -50,6 +50,24 @@ export const deltaSyncStateSchema = z.object({
   lastCheckpointBuildAbortAt: z.string().nullable().optional().default(null),
   /** Operator-facing explanation; withheld on the owner projection. */
   lastCheckpointBuildMessage: z.string().nullable().optional().default(null),
+  /**
+   * A full session's standing checkpoint request (#408): every committed FULL_SNAPSHOT asks for a
+   * checkpoint at its last seq, built in the background within minutes rather than by the nightly
+   * cron. While it stands, the surface says "queued" instead of naming the next scheduled build.
+   * Null when none stands; optional so an older backend still parses.
+   */
+  checkpointDue: z
+    .object({
+      forSeq: z.number(),
+      since: z.string().nullable(),
+      /** Failed builds spent on it; the nightly build takes over past the dispatcher's cap. */
+      attempts: z.number(),
+      /** Not tried again before this instant; null when it may be built now. */
+      retryAt: z.string().nullable(),
+    })
+    .nullable()
+    .optional()
+    .default(null),
 });
 export type DeltaSyncState = z.infer<typeof deltaSyncStateSchema>;
 

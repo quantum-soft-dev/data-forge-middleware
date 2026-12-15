@@ -57,8 +57,35 @@ public record DeltaSyncStateResponseDto(
         Instant nextCheckpointBuildAt,
         CheckpointBuildAbort lastCheckpointBuildAbort,
         Instant lastCheckpointBuildAbortAt,
-        String lastCheckpointBuildMessage
+        String lastCheckpointBuildMessage,
+        CheckpointDue checkpointDue
 ) {
+
+    /**
+     * A full session's standing checkpoint request (issue #408): a checkpoint is being built for it
+     * now, or soon — not at {@code nextCheckpointBuildAt}. Null when none stands, or when the one on
+     * the row names a discarded baseline (the dispatcher drops it on its next visit).
+     *
+     * @param forSeq   the seq the checkpoint will reach — the full session's last seq
+     * @param since    when the request was written
+     * @param attempts failed builds spent on it; past {@code delta.checkpoint.due.max-attempts} the
+     *                 dispatcher stops and the nightly build serves it
+     * @param retryAt  not tried again before this instant; null when it may be built now
+     */
+    public record CheckpointDue(long forSeq, Instant since, int attempts, Instant retryAt) {
+
+        static CheckpointDue of(SiteSyncState state) {
+            if (!state.hasCheckpointDue() || state.getCheckpointDueEpoch() == null
+                    || state.getCheckpointDueEpoch() != state.getBaselineEpoch()) {
+                return null;
+            }
+            return new CheckpointDue(state.getCheckpointDueSeq(),
+                    state.getCheckpointDueAt() == null ? null : state.getCheckpointDueAt().toInstant(ZoneOffset.UTC),
+                    state.getCheckpointDueAttempts(),
+                    state.getCheckpointDueRetryAt() == null
+                            ? null : state.getCheckpointDueRetryAt().toInstant(ZoneOffset.UTC));
+        }
+    }
 
     /**
      * Convert the SiteSyncState entity to the <b>admin</b> REST projection, diagnosis included.
@@ -124,7 +151,8 @@ public record DeltaSyncStateResponseDto(
                 state.getLastCheckpointBuildAbort(),
                 state.getLastCheckpointBuildAbortAt() == null
                         ? null : state.getLastCheckpointBuildAbortAt().toInstant(ZoneOffset.UTC),
-                lastCheckpointBuildMessage
+                lastCheckpointBuildMessage,
+                CheckpointDue.of(state)
         );
     }
 }

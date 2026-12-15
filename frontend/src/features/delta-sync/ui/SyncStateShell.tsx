@@ -45,6 +45,9 @@ export function SyncStateShell({ state, now = new Date() }: SyncStateShellProps)
   const firstCheckpointFailed = status === 'first-checkpoint-failed';
   const firstCheckpointPending = awaitingFirstCheckpoint || firstCheckpointFailed;
   const checkpointBuildAbort = describeCheckpointBuildAbort(state.lastCheckpointBuildAbort);
+  // #408: a full session's request is served within minutes, so while it stands the next nightly
+  // build is the wrong moment to name.
+  const checkpointDue = state.checkpointDue ?? null;
   // While the request flag is up the verdict describes the PREVIOUS attempt, so the queued chip
   // wins outright — showing both would read as "queued, and it failed" for a rebuild that has not
   // run yet (#186).
@@ -148,7 +151,30 @@ export function SyncStateShell({ state, now = new Date() }: SyncStateShellProps)
             style={{ background: t.subtleBg, color: t.textSecondary }}
             data-testid="first-checkpoint-note"
           >
-            {firstCheckpointFailed ? (
+            {checkpointDue ? (
+              <span data-testid="checkpoint-due-note">
+                A checkpoint is queued for this site after its full session — it is built in the
+                background, up to seq {formatNumber(checkpointDue.forSeq)}.
+                {checkpointDue.since && (
+                  <>
+                    {' '}
+                    <span style={{ color: t.text }}>
+                      Requested · {formatRelativeTime(checkpointDue.since)}
+                    </span>
+                  </>
+                )}
+                {checkpointDue.attempts > 0 && checkpointDue.retryAt && (
+                  <>
+                    {' '}
+                    <span style={{ color: t.text }}>
+                      {checkpointDue.attempts} failed attempt
+                      {checkpointDue.attempts === 1 ? '' : 's'} · next try{' '}
+                      {formatRelativeTime(checkpointDue.retryAt)}
+                    </span>
+                  </>
+                )}
+              </span>
+            ) : firstCheckpointFailed ? (
               <>
                 The scheduled checkpoint build has already run for this site and did not produce a
                 checkpoint
@@ -287,10 +313,17 @@ export function SyncStateShell({ state, now = new Date() }: SyncStateShellProps)
             <Clock className="h-3.5 w-3.5" strokeWidth={1.5} />
             {state.lastCheckpointAt ? formatRelativeTime(state.lastCheckpointAt) : 'never built'}
           </div>
-          {firstCheckpointPending && state.nextCheckpointBuildAt && (
+          {checkpointDue ? (
             <div className="mt-1 text-[12px]" style={{ color: t.textMuted }}>
-              next scheduled build {formatRelativeTime(state.nextCheckpointBuildAt)}
+              checkpoint queued for seq {formatNumber(checkpointDue.forSeq)}
             </div>
+          ) : (
+            firstCheckpointPending &&
+            state.nextCheckpointBuildAt && (
+              <div className="mt-1 text-[12px]" style={{ color: t.textMuted }}>
+                next scheduled build {formatRelativeTime(state.nextCheckpointBuildAt)}
+              </div>
+            )
           )}
           {rebuildOutcome && (
             <div className="mt-3 border-t pt-2 text-[12px]" style={{ borderColor: t.separator }}>
