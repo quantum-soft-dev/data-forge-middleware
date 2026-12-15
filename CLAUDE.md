@@ -781,6 +781,53 @@ pages/{feature}/            # Route pages
 - Migrations current at **V62**; next migration is **V63** (do not reuse numbers)
 
 ## Recent Changes
+- checkpoint-after-full-session: A checkpoint is built right after every full session, not only at
+  night (issue #408, spec `specs/045-checkpoint-after-full-session/`; Bit BI asked for it after the
+  v2 contract's decision 4, which said "the snapshot is the nightly checkpoint only"). A v2 consumer
+  starts from `/snapshot` and waits while `checkpointSeq = 0`, so every new site, re-baseline and
+  first load after a wipe used to wait up to a day. **The request is durable and committed with the
+  session**: **V62** adds `site_sync_state.checkpoint_due_seq` / `_epoch` / `_at` / `_attempts` /
+  `_retry_at` (a check constraint keeps the first three together, a partial index serves the sweep),
+  and `DeltaSessionCommitTransaction` asks new `CheckpointDueService` to write the session's last seq
+  and the baseline epoch its reset opened, after the watermark, for every commit with
+  `rebaseline = true` that recorded a segment (tail or published provisional). An empty full session
+  writes none and clears; DELTA/CONTINUOUS write none; both resets clear it (`SiteSyncState`, mapped,
+  `@DynamicUpdate`, every writer of these columns under the row lock). V62 backfills a request for
+  sites still at pointer 0 with committed segments: the last seq of the batch holding the first one.
+  **Cleared by whichever build covers it**: `DeltaSyncStateService.recordCheckpoint` (always inside
+  `CheckpointEpochGuard`) clears a request of the same epoch with `forSeq <= pointer` in the pointer
+  write and times the wait after commit. **Served in the background** by new
+  `CheckpointDueDispatcher` — one daemon thread per replica, woken `AFTER_COMMIT` by
+  `CheckpointDueRecordedEvent` and by a `delta.checkpoint.due.sweep-ms` tick (60 s; `initial-delay-ms`
+  0): oldest request first, `CheckpointSiteClaim.runIfFree` + `buildCheckpoint(site, mayWait=false)`,
+  then settle. A held claim, a deferral, a discarded build (a stale-epoch request is dropped) and a
+  shutdown spend nothing; a build that throws or returns short of `forSeq` spends one attempt and a
+  durable pause (`delta.checkpoint.due.retry-delay-seconds` 60, doubled to 64x), recorded only against
+  the request it read, plus the #224 abort; after `delta.checkpoint.due.max-attempts` (7) one ERROR and
+  `delta.checkpoint.due.given-up`, and the night still serves it. Both keys refused below 1 by name.
+  `delta.checkpoint.due.enabled` (default true) is the rollback, and is **off under test** so a snapshot
+  one class commits does not start builds in every cached context; `CheckpointAfterFullSessionIntegrationTest`
+  turns it on and drives `drainNow()`. **Visible**: Bit BI v2 `/state` gains `historyEmpty` and, while a
+  request of the current epoch stands, `checkpointPending {forSeq, since, state: queued|building}`
+  (absent otherwise; `building` = a live claim); `DeltaSyncStateResponseDto.checkpointDue {forSeq,
+  since, attempts, retryAt}` on both projections, and the Delta Sync tab says *queued* instead of the
+  next cron. Meters `delta.checkpoint.due` (gauge), `delta.checkpoint.due.wait` (timer),
+  `delta.checkpoint.due.given-up` (counter), all from startup. **Parquet**: `ParquetCheckpointWriter`
+  sets writer version `PARQUET_1_0` explicitly (Bit BI's decoder reads no page v2 and no DELTA
+  encodings), pinned by a test reading the encodings of a written file (red under `PARQUET_2_0`). The
+  5-million-rows-per-file limit of Bit BI's decoder is recorded, not enforced (decision 4 of the plan).
+  Guard inventories take the new tick (`COORDINATED`, `HANDOFF`) and thread (**37**). Decision 4 of
+  `docs/cr-bitbi-parquet-plugin.md` and the consumer protocol are amended. **Tests**: `SiteSyncStateCheckpointDueTest`,
+  `CheckpointDueServiceTest`, `CheckpointDueDispatcherTest`, `CheckpointDueMetricsTest`,
+  `DeltaSessionCommitServiceTest`, `DeltaSyncStateServiceTest`, `BitBiV2QueryServiceTest`,
+  `BitBiV2ApiContractTest` (bodies whole), `DeltaSyncStateRestContractTest`, `ParquetCheckpointWriterTest`,
+  frontend `SyncStateShell`/`types` tests, and on PostgreSQL + LocalStack
+  `CheckpointAfterFullSessionIntegrationTest` (request → published checkpoint at its seq, #374 tail,
+  rollback, DELTA, empty, any build clears, busy claim, backoff in the row, stale epoch) and
+  `CheckpointDueMigrationIntegrationTest` (V62 backfill on a database of its own). One REST field
+  each on `/v2/.../state` and the sync-state DTO, one Zod field; no gRPC or proto change; **V62 is
+  taken, V63 is next**. See `docs/delta-client-v2-guide.md` ("A checkpoint right after every full
+  session"), `docs/bitbi-integration.md` ("GET .../state").
 - egress-streaming-claim-lease: A segment too large for the heap no longer crash-loops every replica
   (issue #404, the test deployment's outage of 01–02.11.2026: 13½ hours of 502s). A DELTA session is
   one segment however large it grows, and `fyt-with-hash` wrote one of 289 MB raw. Three defects

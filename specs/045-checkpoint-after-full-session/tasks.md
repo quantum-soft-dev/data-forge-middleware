@@ -7,4 +7,4 @@
 - [x] T05 Bit BI `/state`: `checkpointPending`, `historyEmpty` — `BitBiV2QueryServiceTest`, `BitBiV2ApiContractTest`
 - [x] T06 Sync-state DTO `checkpointDue` + Delta Sync UI "queued" — DTO test, frontend tests
 - [x] T07 `PARQUET_1_0` explicit, encodings pinned — `ParquetCheckpointWriterTest`
-- [ ] T08 Docs: `docs/cr-bitbi-parquet-plugin.md` decision 4 / protocol / `/state`, `docs/bitbi-integration.md`, `docs/delta-client-v2-guide.md`, `application.yml`, journals (CLAUDE.md, AGENTS.md), migration pointers
+- [x] T08 Docs: `docs/cr-bitbi-parquet-plugin.md` decision 4 / protocol / `/state`, `docs/bitbi-integration.md`, `docs/delta-client-v2-guide.md`, `application.yml`, journals (CLAUDE.md, AGENTS.md), migration pointers
