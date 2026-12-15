@@ -137,7 +137,8 @@ public class CheckpointDueDispatcher {
     }
 
     /** The fallback that serves everything a wake did not: restarts, deferrals, paused retries. */
-    @Scheduled(fixedDelayString = "${delta.checkpoint.due.sweep-ms:60000}")
+    @Scheduled(fixedDelayString = "${delta.checkpoint.due.sweep-ms:60000}",
+            initialDelayString = "${delta.checkpoint.due.initial-delay-ms:0}")
     public void sweep() {
         if (enabled) {
             pool.execute(this::drainOnce);
@@ -145,9 +146,15 @@ public class CheckpointDueDispatcher {
     }
 
     /**
-     * Visit every request that may be served now, oldest first, once each. Package-private for
-     * tests, which drive it synchronously.
+     * Visit every request that may be served now, oldest first, once each, on the caller's thread.
+     * What a wake and a sweep hand to the dispatcher thread; public so the integration suite can
+     * drive one drain to completion. Safe beside a running drain: every build is under the site's
+     * claim, and every write is conditional on the request it read.
      */
+    public void drainNow() {
+        drainOnce();
+    }
+
     void drainOnce() {
         List<CheckpointDueTicket> tickets;
         try {

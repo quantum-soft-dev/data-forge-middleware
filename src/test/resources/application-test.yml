@@ -43,6 +43,9 @@ delta:
       enabled: false
       # 60 s in production; declared so the fallback tick is slow under test (issue #167).
       sweep-ms: 3600000
+      # 0 in production (the startup sweep serves what a restart left). Raised under test so the
+      # context that enables the dispatcher does not start by serving other classes' requests.
+      initial-delay-ms: 3600000
   parquet:
     # Production is already 1 h; declare it here so a later cut of the production
     # default cannot silently restore a fast tick under test (issue #167).

@@ -105,10 +105,6 @@ class ScheduledTaskTestProfileCadenceTest {
         allow.put("com.bitbi.dfm.delta.application.DeltaEgressWorker#sweep", queueDrain);
         allow.put("com.bitbi.dfm.delta.application.BatchParquetFinalizationWorker#sweep", queueDrain);
         allow.put("com.bitbi.dfm.plugin.application.DeltaSqlSweepWorker#sweep", queueDrain);
-        allow.put("com.bitbi.dfm.delta.application.CheckpointDueDispatcher#sweep",
-                "first tick serves the checkpoint requests a restart left (issue #408), like the queue "
-                        + "drains above. Under test delta.checkpoint.due.enabled is false, so the tick "
-                        + "returns without reading anything; the one class that enables it drives it.");
         allow.put("com.bitbi.dfm.delta.application.ParquetScratchOrphanSweeper#sweep",
                 "initialDelayString is explicitly 0 so a restart sweeps predecessor scratch before "
                         + "the next hourly tick; the directories are local files, not row locks. "
