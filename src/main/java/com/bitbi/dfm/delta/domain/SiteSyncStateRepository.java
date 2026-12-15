@@ -1,5 +1,6 @@
 package com.bitbi.dfm.delta.domain;
 
+import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -95,6 +96,21 @@ public interface SiteSyncStateRepository {
      * @return site identifiers with {@code rebuild_requested = true}
      */
     List<UUID> findSiteIdsWithRebuildRequested();
+
+    /**
+     * Checkpoint requests the dispatcher may serve now (issue #408): fewer than
+     * {@code maxAttempts} failed builds and no retry time in the future, oldest request first.
+     *
+     * @param maxAttempts the dispatcher's cap ({@code delta.checkpoint.due.max-attempts})
+     * @param now         the current instant (UTC)
+     * @return the servable requests, oldest first
+     */
+    List<CheckpointDueTicket> findServableCheckpointDue(int maxAttempts, LocalDateTime now);
+
+    /**
+     * @return how many sites have a checkpoint request standing (issue #408)
+     */
+    long countCheckpointDue();
 
     /**
      * Take the site's checkpoint claim for {@code token} if it is free or its lease has lapsed

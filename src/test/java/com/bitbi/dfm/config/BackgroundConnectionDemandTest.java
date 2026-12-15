@@ -212,6 +212,7 @@ class BackgroundConnectionDemandTest {
         constructions.put("com/bitbi/dfm/plugin/application/DeltaSqlSweepWorker.java", 1);
         constructions.put("com/bitbi/dfm/delta/application/BatchParquetFinalizationService.java", 1);
         constructions.put("com/bitbi/dfm/delta/application/CheckpointSiteClaim.java", 1);
+        constructions.put("com/bitbi/dfm/delta/application/CheckpointDueDispatcher.java", 1);
         // Not a pool: one CompletableFuture.runAsync that names pluginExecutionExecutor explicitly,
         // which is the form that keeps work off ForkJoinPool.commonPool. Recorded so a second
         // hand-off has to justify its executor rather than inherit the common pool silently.
@@ -235,6 +236,15 @@ class BackgroundConnectionDemandTest {
      */
     private static final Consumer CHECKPOINT_SITE_CLAIM_LEASE =
             new Consumer(1, Hold.SHORT, "one conditional UPDATE every claim-lease-seconds/3");
+
+    /**
+     * The checkpoint request dispatcher of issue #408 — one daemon thread, built in its own class.
+     * It runs the same non-transactional {@code buildCheckpoint} as {@code deltaRebuildExecutor}
+     * (short guarded transactions between S3 round trips), plus the short settle and failure
+     * writes under the row lock.
+     */
+    private static final Consumer CHECKPOINT_DUE_DISPATCHER =
+            new Consumer(1, Hold.SHORT, "checkpoint build takes short guarded transactions (#408)");
 
     /**
      * Slots the modelled background peak is required to leave for request threads.
@@ -286,7 +296,7 @@ class BackgroundConnectionDemandTest {
      * documentation above and in the derivation beside the key; recomputed by
      * {@link #theAuditedTotalIsWhatItSays}.
      */
-    static final int AUDITED_BACKGROUND_THREADS = 36;
+    static final int AUDITED_BACKGROUND_THREADS = 37;
 
     // ---------------------------------------------------------------------------------------
     // The two bounds
@@ -458,6 +468,9 @@ class BackgroundConnectionDemandTest {
         }
         if (CHECKPOINT_SITE_CLAIM_LEASE.hold() == hold) {
             total += CHECKPOINT_SITE_CLAIM_LEASE.threads();
+        }
+        if (CHECKPOINT_DUE_DISPATCHER.hold() == hold) {
+            total += CHECKPOINT_DUE_DISPATCHER.threads();
         }
         return total;
     }

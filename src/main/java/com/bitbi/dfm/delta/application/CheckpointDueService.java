@@ -1,5 +1,7 @@
 package com.bitbi.dfm.delta.application;
 
+import com.bitbi.dfm.delta.domain.CheckpointDueSettlement;
+import com.bitbi.dfm.delta.domain.CheckpointDueTicket;
 import com.bitbi.dfm.delta.domain.SiteSyncState;
 import com.bitbi.dfm.delta.domain.SiteSyncStateRepository;
 import com.bitbi.dfm.delta.domain.events.CheckpointDueRecordedEvent;
@@ -15,6 +17,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -97,6 +100,69 @@ public class CheckpointDueService {
             log.info("Checkpoint published for site {} at seq {}, serving the full session's request "
                     + "for seq {} after {} s", siteId, pointer, forSeq, waited.toSeconds());
         });
+    }
+
+    /**
+     * The requests the dispatcher may serve now, oldest first (issue #408).
+     *
+     * @param maxAttempts the cap beyond which the dispatcher stops offering a request
+     * @return servable requests
+     */
+    @Transactional(readOnly = true)
+    public List<CheckpointDueTicket> findServable(int maxAttempts) {
+        return repository.findServableCheckpointDue(maxAttempts, LocalDateTime.now(ZoneOffset.UTC));
+    }
+
+    /**
+     * @return how many sites have a request standing
+     */
+    @Transactional(readOnly = true)
+    public long countDue() {
+        return repository.countCheckpointDue();
+    }
+
+    /**
+     * After a dispatcher visit, clear the site's request if a checkpoint already serves it or it
+     * names a discarded baseline. Under the row lock, in a short transaction of its own.
+     *
+     * @param siteId the site
+     * @return what was found
+     */
+    @Transactional
+    public CheckpointDueSettlement settle(UUID siteId) {
+        return repository.findBySiteIdForUpdate(siteId).map(state -> {
+            Long forSeq = state.getCheckpointDueSeq();
+            Long epoch = state.getCheckpointDueEpoch();
+            CheckpointDueSettlement settlement = state.settleCheckpointDueIfCovered();
+            if (settlement == CheckpointDueSettlement.COVERED || settlement == CheckpointDueSettlement.STALE) {
+                repository.save(state);
+            }
+            if (settlement == CheckpointDueSettlement.STALE) {
+                log.info("Dropped the checkpoint request of site {} for seq {}: it named baseline epoch {}, "
+                        + "the site is on {}", siteId, forSeq, epoch, state.getBaselineEpoch());
+            }
+            return settlement;
+        }).orElse(CheckpointDueSettlement.NONE);
+    }
+
+    /**
+     * Spend one attempt on the request the dispatcher read and hold it back until {@code retryAt}.
+     * A request replaced or already charged in the meantime is left alone.
+     *
+     * @param ticket  the request as read
+     * @param retryAt when it may be offered again (UTC)
+     * @return whether the attempt was recorded
+     */
+    @Transactional
+    public boolean recordFailure(CheckpointDueTicket ticket, LocalDateTime retryAt) {
+        return repository.findBySiteIdForUpdate(ticket.siteId()).map(state -> {
+            boolean recorded = state.recordCheckpointDueFailure(ticket.forSeq(), ticket.epoch(),
+                    ticket.attempts(), retryAt);
+            if (recorded) {
+                repository.save(state);
+            }
+            return recorded;
+        }).orElse(false);
     }
 
     /** Run {@code action} once the current transaction commits; at once outside a transaction. */

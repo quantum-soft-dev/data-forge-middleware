@@ -292,7 +292,7 @@ public class CheckpointScheduler {
      * Map the thrown type onto the persisted abort. Walks the cause chain because a future wrap
      * would otherwise collapse every named refusal into {@code FAILED}.
      */
-    private static CheckpointBuildAbort classifyAbort(Throwable error) {
+    static CheckpointBuildAbort classifyAbort(Throwable error) {
         Throwable current = error;
         while (current != null) {
             if (current instanceof CheckpointService.FoldTooLargeException) {

@@ -555,6 +555,25 @@ delta:
     # gauges the population, and a forced rebuild (POST .../delta/checkpoints/rebuild), an
     # incremental success, a re-baseline or a wipe all put the row back.
     max-materialize-attempts: ${DELTA_CHECKPOINT_MAX_MATERIALIZE_ATTEMPTS:5}
+    # A checkpoint right after every full session (issue #408). A FULL_SNAPSHOT commit that
+    # recorded anything writes a request into site_sync_state in its own transaction; one
+    # dispatcher thread per replica builds the site in the background through the same claim and
+    # the same build the nightly sweep uses, without waiting for the fold budget. The nightly cron
+    # stays and clears a request it covers too.
+    due:
+      # Off: requests are still written and cleared, only the immediate build is lost and the
+      # night serves them. The rollback without a deploy.
+      enabled: ${DELTA_CHECKPOINT_DUE_ENABLED:true}
+      # Fallback wake of the dispatcher: restarts, deferrals, a claim held elsewhere, paused retries.
+      # A commit wakes it at once; this tick is what serves everything else.
+      sweep-ms: ${DELTA_CHECKPOINT_DUE_SWEEP_MS:60000}
+      # Pause after a failed build, doubled per attempt up to 64 x (~1 h at 60 s). Durable: kept
+      # in the row, so a restart does not retry early. Refused at startup below 1.
+      retry-delay-seconds: ${DELTA_CHECKPOINT_DUE_RETRY_DELAY_SECONDS:60}
+      # Failed builds after which the dispatcher stops offering a request (7 = about two hours of
+      # trying): one ERROR and delta.checkpoint.due.given-up. The request stays and the nightly
+      # build still serves it. Refused at startup below 1.
+      max-attempts: ${DELTA_CHECKPOINT_DUE_MAX_ATTEMPTS:7}
   parquet:
     # Row-group budget for every V2 Parquet writer (checkpoint snapshots, per-segment egress and
     # completed-batch artifacts). A writer buffers one row group in heap before flushing, so with
