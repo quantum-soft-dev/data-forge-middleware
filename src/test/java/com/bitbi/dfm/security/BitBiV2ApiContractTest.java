@@ -5,6 +5,7 @@ import com.bitbi.dfm.config.JacksonConfiguration;
 import com.bitbi.dfm.contract.WireJson;
 import com.bitbi.dfm.delta.application.BatchParquetFinalizationService;
 import com.bitbi.dfm.delta.application.CheckpointDueService;
+import com.bitbi.dfm.delta.application.DeltaRebaselineCancellationService;
 import com.bitbi.dfm.delta.application.DeltaSyncStateService;
 import com.bitbi.dfm.delta.application.DeltaSyncStateService.SyncStateView;
 import com.bitbi.dfm.delta.domain.Checkpoint;
@@ -128,6 +129,9 @@ class BitBiV2ApiContractTest {
 
     @MockitoBean
     private CheckpointDueService checkpointDueService;
+
+    @MockitoBean
+    private DeltaRebaselineCancellationService sessionService;
 
     @BeforeEach
     void setUp() {

@@ -291,7 +291,7 @@ pages/{feature}/            # Route pages
   `delta.checkpoint.due.given-up`, and the night still serves it. Both keys refused below 1 by name.
   `delta.checkpoint.due.enabled` (default true) is the rollback, and is **off under test** so a snapshot
   one class commits does not start builds in every cached context; `CheckpointAfterFullSessionIntegrationTest`
-  turns it on and drives `drainNow()`. **Visible**: Bit BI v2 `/state` gains `historyEmpty` and, while a
+  turns it on and drives `drainNow()`. **Visible**: Bit BI v2 `/state` gains `historyEmpty` (false while a session uploads) and, while a
   request of the current epoch stands, `checkpointPending {forSeq, since, state: queued|building}`
   (absent otherwise; `building` = a live claim); `DeltaSyncStateResponseDto.checkpointDue {forSeq,
   since, attempts, retryAt}` on both projections, and the Delta Sync tab says *queued* instead of the

@@ -20,7 +20,7 @@ import java.util.UUID;
  * @param checkpointSeq     the seq the current checkpoint snapshots are built at; 0 = no checkpoint yet
  * @param lastAppliedSeq    the highest seq the server has committed
  * @param schemaVersion     the version of the schema {@code /schema} serves; 0 = none submitted
- * @param historyEmpty      the site has no checkpoint, no request and no committed record: there is
+ * @param historyEmpty      the site has no checkpoint, no request, no committed record and no open session: there is
  *                          nothing to wait for (issue #408)
  * @param checkpointPending a full session's standing checkpoint request (issue #408); absent from the
  *                          body when none stands

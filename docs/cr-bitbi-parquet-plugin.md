@@ -138,7 +138,8 @@ Decisions built into the design:
 1. `GET /state`; if `checkpointSeq` is 0, wait for the first checkpoint. Since #408 that is minutes,
    not a night: every full session is followed by a checkpoint built in the background, and
    `checkpointPending` (`queued` / `building`, with the `forSeq` it will reach) says it is coming.
-   `historyEmpty: true` means there is nothing to wait for — the site has no committed record.
+   `historyEmpty: true` means there is nothing to wait for — the site has no committed record and no
+   session is uploading one.
 2. `GET /schema`; load every table from `/snapshot`; store `(epoch, checkpointSeq)` as the watermark.
 3. Poll `/changes?epoch=<watermark epoch>&afterSeq=<watermark seq>`; apply each batch in one transaction, then advance the
    watermark to its `lastSeq`. Re-applying after a crash is safe because the watermark moves with

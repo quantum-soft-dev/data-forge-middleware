@@ -2583,7 +2583,7 @@ still serves it. Both keys are refused at startup below 1, by name.
 
 **Visible.** Bit BI v2 `/state` gains `checkpointPending {forSeq, since, state: queued|building}` while
 a request of the current epoch stands (`building` = a live claim on the site) and `historyEmpty`
-(no checkpoint, no request, no committed record). The sync-state REST projections carry
+(no checkpoint, no request, no committed record, no session uploading). The sync-state REST projections carry
 `checkpointDue {forSeq, since, attempts, retryAt}`, and the Delta Sync tab says the checkpoint is queued
 instead of naming the next nightly build. Meters: `delta.checkpoint.due` (gauge of standing requests —
 every replica reports the same count, read it with `max`), `delta.checkpoint.due.wait` (request to the

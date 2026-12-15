@@ -85,9 +85,11 @@ attempts), so a straggler cannot push a new full session's request into a cooldo
    again on the next sweep, so a deferral costs at most a minute after the budget frees). Five full
    sessions on one day queue for minutes.
 6. **An empty full session.** No request, no checkpoint, `checkpointSeq = 0`. `/state` answers
-   `historyEmpty: true` while the site has no checkpoint, no request and no committed segment — a
-   consumer stops waiting and shows an empty site. It flips to `false` with the first committed
-   records. Not a terminal state, and not an empty checkpoint (which would need a frame and a pointer
+   `historyEmpty: true` while the site has no checkpoint, no request, no committed segment and no
+   open session — a consumer stops waiting and shows an empty site. It flips to `false` with the
+   first committed records, and stays `false` while a session is uploading (review round 1 of PR #409:
+   a first load seals for hours into provisional segments and writes its request only at
+   `SessionEnd`, so without the open session it read "empty" for the whole upload). Not a terminal state, and not an empty checkpoint (which would need a frame and a pointer
    for nothing).
 
 ## Rollout

@@ -1,6 +1,7 @@
 package com.bitbi.dfm.plugin.application;
 
 import com.bitbi.dfm.delta.application.CheckpointDueService;
+import com.bitbi.dfm.delta.application.DeltaRebaselineCancellationService;
 import com.bitbi.dfm.delta.application.DeltaSyncStateService;
 import com.bitbi.dfm.delta.application.DeltaSyncStateService.SyncStateView;
 import com.bitbi.dfm.delta.domain.CheckpointRepository;
@@ -44,6 +45,7 @@ class BitBiV2QueryServiceTest {
     private DeltaSyncStateService syncStateService;
     private SiteSchemaRepository schemaRepository;
     private CheckpointDueService checkpointDueService;
+    private DeltaRebaselineCancellationService sessionService;
     private BitBiV2QueryService service;
 
     @BeforeEach
@@ -55,8 +57,9 @@ class BitBiV2QueryServiceTest {
         // shape SubmitSchema writes rather than from a TableSchema built by hand.
         SiteSchemaService schemaService = new SiteSchemaService(schemaRepository, JsonMapper.builder().build());
         checkpointDueService = mock(CheckpointDueService.class);
+        sessionService = mock(DeltaRebaselineCancellationService.class);
         service = new BitBiV2QueryService(siteRepository, syncStateService, schemaService,
-                mock(CheckpointRepository.class), checkpointDueService);
+                mock(CheckpointRepository.class), checkpointDueService, sessionService);
     }
 
     private void siteOwnedBy(UUID accountId) {
@@ -178,6 +181,20 @@ class BitBiV2QueryServiceTest {
             when(syncStateService.getSyncState(SITE))
                     .thenReturn(new SyncStateView(40L, 0L, 0, false, false, 0L, 0L));
             when(checkpointDueService.hasCommittedHistory(SITE)).thenReturn(true);
+
+            assertThat(service.state(ACCOUNT, SITE).historyEmpty()).isFalse();
+        }
+
+        @Test
+        @DisplayName("A site whose first load is still uploading is not historyEmpty (#408, review round 1)")
+        void anUploadingFirstLoadIsNotEmpty() {
+            // A first FULL_SNAPSHOT that seals for hours holds only provisional segments and writes
+            // its request only at SessionEnd: without the open session, /state would tell Bit BI the
+            // site is empty for the whole upload.
+            siteOwnedBy(ACCOUNT);
+            when(syncStateService.getSyncState(SITE))
+                    .thenReturn(new SyncStateView(0L, 0L, 0, false, false, 0L, 0L));
+            when(sessionService.isSessionOpen(SITE)).thenReturn(true);
 
             assertThat(service.state(ACCOUNT, SITE).historyEmpty()).isFalse();
         }

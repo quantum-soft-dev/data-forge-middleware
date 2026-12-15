@@ -133,4 +133,24 @@ class DeltaRebaselineCancellationServiceTest {
 
         verify(syncStateService, never()).cancelRebaseline(any());
     }
+
+    @Test
+    void aLiveSessionOfAnyModeIsOpenForHistoryEmpty() {
+        // Issue #408: Bit BI's historyEmpty must not say "empty" while the first load is uploading,
+        // whatever mode the client opened it in.
+        openSession("DELTA", true);
+        assertTrue(service.isSessionOpen(SITE));
+
+        openSession(null, true);
+        assertTrue(service.isSessionOpen(SITE), "a session of unknown mode is still a session");
+    }
+
+    @Test
+    void aSessionTheSweeperWillReapIsNotOpen() {
+        openSession("FULL_SNAPSHOT", false);
+        assertFalse(service.isSessionOpen(SITE));
+
+        noSession();
+        assertFalse(service.isSessionOpen(SITE));
+    }
 }
