@@ -1,6 +1,6 @@
 # Tasks — 045 Checkpoint right after every full session (#408)
 
-- [ ] T01 V62 + `SiteSyncState` request fields and domain methods; both resets clear it — `SiteSyncStateCheckpointDueTest`
+- [x] T01 V62 + `SiteSyncState` request fields and domain methods; both resets clear it — `SiteSyncStateCheckpointDueTest`
 - [ ] T02 Commit writes / clears the request; `CheckpointDueService`; `recordCheckpoint` clears a covered request — `DeltaSessionCommitServiceTest`, `DeltaSyncStateServiceTest`, `CheckpointDueServiceTest`
 - [ ] T03 `CheckpointDueDispatcher` (wake + sweep, claim, settle, durable backoff, cap) + metrics + guard inventories — `CheckpointDueDispatcherTest`, `ScheduledTaskInventoryTest`, `ScheduledTaskTestProfileCadenceTest`, `BackgroundConnectionDemandTest`
 - [ ] T04 Wired: request → published checkpoint at `forSeq`, #374 tail, rollback, DELTA, empty, nightly cover, busy claim, failure backoff; V62 backfill — `CheckpointAfterFullSessionIntegrationTest`, `CheckpointDueMigrationIntegrationTest`

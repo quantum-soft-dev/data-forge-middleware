@@ -156,6 +156,34 @@ public class SiteSyncState {
     private boolean wipePending = false;
 
     /**
+     * The seq a checkpoint must reach to serve the full session that requested it (issue #408): the
+     * session's last seq. Null when the site has no request. Set, replaced and cleared only under
+     * the row lock, so — with {@code @DynamicUpdate} — a writer that loaded the row before it cannot
+     * put a stale value back unless it dirties these very columns, which only the methods below do.
+     */
+    @Column(name = "checkpoint_due_seq")
+    private Long checkpointDueSeq;
+
+    /**
+     * The {@link #baselineEpoch} the request was opened in. A request of another epoch names a
+     * baseline that is gone and is dropped by {@link #settleCheckpointDueIfCovered()}.
+     */
+    @Column(name = "checkpoint_due_epoch")
+    private Long checkpointDueEpoch;
+
+    /** When the request was written (UTC); the dispatcher serves requests oldest first. */
+    @Column(name = "checkpoint_due_at")
+    private LocalDateTime checkpointDueAt;
+
+    /** Failed builds spent on this request; a deferred or skipped build spends nothing. */
+    @Column(name = "checkpoint_due_attempts", nullable = false)
+    private int checkpointDueAttempts = 0;
+
+    /** Not offered again before this instant (UTC); null when it may be served now. */
+    @Column(name = "checkpoint_due_retry_at")
+    private LocalDateTime checkpointDueRetryAt;
+
+    /**
      * Create the initial sync state for a site (no changes applied yet).
      *
      * @param siteId site identifier
@@ -217,6 +245,9 @@ public class SiteSyncState {
         // recorded against the discarded baseline would read as "the first build of the new one
         // already failed" before anything has been attempted.
         clearCheckpointBuildAbort();
+        // A checkpoint request names the baseline this reset discards (#408). The commit that ran
+        // the reset writes its own request afterwards, when it recorded anything.
+        clearCheckpointDue();
         this.baselineEpoch++;
         this.updatedAt = LocalDateTime.now(ZoneOffset.UTC);
     }
@@ -249,6 +280,7 @@ public class SiteSyncState {
         this.rebuildRequested = false;
         clearRebuildOutcome();
         clearCheckpointBuildAbort();
+        clearCheckpointDue();
         this.generation++;
         this.baselineEpoch++;
         this.wipePending = true;
@@ -418,6 +450,87 @@ public class SiteSyncState {
             cut--;
         }
         return cleaned.substring(0, cut) + "…";
+    }
+
+    /**
+     * Ask for a checkpoint at {@code forSeq} in the current {@link #baselineEpoch} (issue #408).
+     * Written by a full session's commit that recorded at least one segment; replaces any earlier
+     * request with a fresh one — no attempt spent, no retry time. Does not move {@link #updatedAt}:
+     * the commit has already advanced the watermark, and the request is the server's bookkeeping.
+     *
+     * @param forSeq the full session's last seq
+     */
+    public void requestCheckpoint(long forSeq) {
+        this.checkpointDueSeq = forSeq;
+        this.checkpointDueEpoch = baselineEpoch;
+        this.checkpointDueAt = LocalDateTime.now(ZoneOffset.UTC);
+        this.checkpointDueAttempts = 0;
+        this.checkpointDueRetryAt = null;
+    }
+
+    /**
+     * Drop the checkpoint request, if any (issue #408). Called by both resets — the request names
+     * the baseline they discard — and by an empty full session, which has nothing to checkpoint.
+     */
+    public void clearCheckpointDue() {
+        this.checkpointDueSeq = null;
+        this.checkpointDueEpoch = null;
+        this.checkpointDueAt = null;
+        this.checkpointDueAttempts = 0;
+        this.checkpointDueRetryAt = null;
+    }
+
+    /**
+     * @return {@code true} while a full session's checkpoint request stands
+     */
+    public boolean hasCheckpointDue() {
+        return checkpointDueSeq != null;
+    }
+
+    /**
+     * Clear the request if a checkpoint already serves it (issue #408): the pointer has reached its
+     * seq in its epoch, by whichever build. A request of another epoch is dropped as well.
+     *
+     * @return what was found; {@link CheckpointDueSettlement#COVERED} and
+     * {@link CheckpointDueSettlement#STALE} cleared the request
+     */
+    public CheckpointDueSettlement settleCheckpointDueIfCovered() {
+        if (!hasCheckpointDue()) {
+            return CheckpointDueSettlement.NONE;
+        }
+        if (checkpointDueEpoch == null || checkpointDueEpoch != baselineEpoch) {
+            clearCheckpointDue();
+            return CheckpointDueSettlement.STALE;
+        }
+        if (lastCheckpointSeq != null && lastCheckpointSeq >= checkpointDueSeq) {
+            clearCheckpointDue();
+            return CheckpointDueSettlement.COVERED;
+        }
+        return CheckpointDueSettlement.PENDING;
+    }
+
+    /**
+     * Spend one attempt on the request after a failed build and hold it back until
+     * {@code retryAt} (issue #408). Scoped to the request the caller read — its seq, epoch and
+     * attempt count — so a straggler cannot push a new full session's request into a cooldown, and
+     * two workers cannot spend one attempt twice.
+     *
+     * @param forSeq        the seq of the request the failed build served
+     * @param epoch         its epoch
+     * @param attemptsSeen  its attempt count when the build started
+     * @param retryAt       when it may be offered again (UTC)
+     * @return {@code true} when the attempt was recorded, {@code false} when the request changed
+     */
+    public boolean recordCheckpointDueFailure(long forSeq, long epoch, int attemptsSeen, LocalDateTime retryAt) {
+        if (!hasCheckpointDue()
+                || checkpointDueSeq != forSeq
+                || checkpointDueEpoch == null || checkpointDueEpoch != epoch
+                || checkpointDueAttempts != attemptsSeen) {
+            return false;
+        }
+        this.checkpointDueAttempts = attemptsSeen + 1;
+        this.checkpointDueRetryAt = retryAt;
+        return true;
     }
 
     /**
