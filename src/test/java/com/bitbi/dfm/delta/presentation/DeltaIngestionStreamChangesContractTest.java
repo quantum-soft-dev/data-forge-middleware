@@ -1033,12 +1033,12 @@ class DeltaIngestionStreamChangesContractTest extends DeltaIngestionContractTest
         when(syncRepo.findBySiteId(SITE)).thenReturn(Optional.empty());
         Batch batch = mockBatch(UUID.randomUUID());
         when(batchLifecycle.startBatch(eq(ACCOUNT), eq(SITE), any())).thenReturn(batch);
-        DeltaSyncStateService syncStateService = new DeltaSyncStateService(syncRepo);
+        DeltaSyncStateService syncStateService = new DeltaSyncStateService(syncRepo, mock(com.bitbi.dfm.delta.application.CheckpointDueService.class));
         DeltaSessionCommitService commitService = new DeltaSessionCommitService(
                 changelogSegmentService,
                 new com.bitbi.dfm.delta.application.DeltaSessionCommitTransaction(
                         changelogSegmentService, syncStateService, batchLifecycle,
-                        mock(com.bitbi.dfm.delta.application.DeltaEgressWorker.class), rebaselineService));
+                        mock(com.bitbi.dfm.delta.application.DeltaEgressWorker.class), rebaselineService, mock(com.bitbi.dfm.delta.application.CheckpointDueService.class)));
         DeltaIngestionService capped = new DeltaIngestionService(
                 syncStateService, batchLifecycle, siteSchemaService, commitService, rebaselineService,
                 // cap = 2 records; the snapshot seal must stay below it (#130) — irrelevant to this
@@ -1079,12 +1079,12 @@ class DeltaIngestionStreamChangesContractTest extends DeltaIngestionContractTest
         when(batchLifecycle.startBatch(eq(ACCOUNT), eq(SITE), any())).thenReturn(batch);
         long budget = ChangeRecord.newBuilder().setTable("t").setOp(Op.INSERT).setSeq(1L).build()
                 .getSerializedSize() * 2L; // room for two records, not three
-        DeltaSyncStateService syncStateService = new DeltaSyncStateService(syncRepo);
+        DeltaSyncStateService syncStateService = new DeltaSyncStateService(syncRepo, mock(com.bitbi.dfm.delta.application.CheckpointDueService.class));
         DeltaSessionCommitService commitService = new DeltaSessionCommitService(
                 changelogSegmentService,
                 new com.bitbi.dfm.delta.application.DeltaSessionCommitTransaction(
                         changelogSegmentService, syncStateService, batchLifecycle,
-                        mock(com.bitbi.dfm.delta.application.DeltaEgressWorker.class), rebaselineService));
+                        mock(com.bitbi.dfm.delta.application.DeltaEgressWorker.class), rebaselineService, mock(com.bitbi.dfm.delta.application.CheckpointDueService.class)));
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
         DeltaIngestionService capped = new DeltaIngestionService(
                 syncStateService, batchLifecycle, siteSchemaService, commitService, rebaselineService,
@@ -1146,12 +1146,12 @@ class DeltaIngestionStreamChangesContractTest extends DeltaIngestionContractTest
                 .getSerializedSize();
         long sealBytes = recordSize + 1;  // first record does not seal...
         long budget = recordSize + 2;     // ...and the second does not fit (valid: seal < budget)
-        DeltaSyncStateService syncStateService = new DeltaSyncStateService(syncRepo);
+        DeltaSyncStateService syncStateService = new DeltaSyncStateService(syncRepo, mock(com.bitbi.dfm.delta.application.CheckpointDueService.class));
         DeltaSessionCommitService commitService = new DeltaSessionCommitService(
                 changelogSegmentService,
                 new com.bitbi.dfm.delta.application.DeltaSessionCommitTransaction(
                         changelogSegmentService, syncStateService, batchLifecycle,
-                        mock(com.bitbi.dfm.delta.application.DeltaEgressWorker.class), rebaselineService));
+                        mock(com.bitbi.dfm.delta.application.DeltaEgressWorker.class), rebaselineService, mock(com.bitbi.dfm.delta.application.CheckpointDueService.class)));
         DeltaIngestionService tight = new DeltaIngestionService(
                 syncStateService, batchLifecycle, siteSchemaService, commitService, rebaselineService,
                 new DeltaMetrics(new SimpleMeterRegistry()), 2000000, budget, 3900000L, 300000L, sealBytes, 500, 100);
@@ -1205,12 +1205,12 @@ class DeltaIngestionStreamChangesContractTest extends DeltaIngestionContractTest
         Batch b2 = mockBatch(id2);
         Batch b3 = mockBatch(id3);
         when(batchLifecycle.startBatch(eq(ACCOUNT), eq(SITE), any())).thenReturn(b1, b2, b3);
-        DeltaSyncStateService syncStateService = new DeltaSyncStateService(syncRepo);
+        DeltaSyncStateService syncStateService = new DeltaSyncStateService(syncRepo, mock(com.bitbi.dfm.delta.application.CheckpointDueService.class));
         DeltaSessionCommitService commitService = new DeltaSessionCommitService(
                 changelogSegmentService,
                 new com.bitbi.dfm.delta.application.DeltaSessionCommitTransaction(
                         changelogSegmentService, syncStateService, batchLifecycle,
-                        mock(com.bitbi.dfm.delta.application.DeltaEgressWorker.class), rebaselineService));
+                        mock(com.bitbi.dfm.delta.application.DeltaEgressWorker.class), rebaselineService, mock(com.bitbi.dfm.delta.application.CheckpointDueService.class)));
         DeltaIngestionService timed = new DeltaIngestionService(
                 syncStateService, batchLifecycle, siteSchemaService, commitService, rebaselineService,
                 new DeltaMetrics(new SimpleMeterRegistry()), 2000000, Long.MAX_VALUE, 3900000L, 0L, 16777216L, 500, 100); // seal on every record
@@ -1249,12 +1249,12 @@ class DeltaIngestionStreamChangesContractTest extends DeltaIngestionContractTest
         when(batchLifecycle.startBatch(eq(ACCOUNT), eq(SITE), any())).thenReturn(b1, b2, b3);
         long sealBytes = ChangeRecord.newBuilder().setTable("t").setOp(Op.INSERT).setSeq(1L).build()
                 .getSerializedSize() * 2L; // seal after every two records
-        DeltaSyncStateService syncStateService = new DeltaSyncStateService(syncRepo);
+        DeltaSyncStateService syncStateService = new DeltaSyncStateService(syncRepo, mock(com.bitbi.dfm.delta.application.CheckpointDueService.class));
         DeltaSessionCommitService commitService = new DeltaSessionCommitService(
                 changelogSegmentService,
                 new com.bitbi.dfm.delta.application.DeltaSessionCommitTransaction(
                         changelogSegmentService, syncStateService, batchLifecycle,
-                        mock(com.bitbi.dfm.delta.application.DeltaEgressWorker.class), rebaselineService));
+                        mock(com.bitbi.dfm.delta.application.DeltaEgressWorker.class), rebaselineService, mock(com.bitbi.dfm.delta.application.CheckpointDueService.class)));
         DeltaIngestionService sized = new DeltaIngestionService(
                 syncStateService, batchLifecycle, siteSchemaService, commitService, rebaselineService,
                 new DeltaMetrics(new SimpleMeterRegistry()), 2000000, Long.MAX_VALUE, 3900000L, 300000L,
@@ -1349,12 +1349,12 @@ class DeltaIngestionStreamChangesContractTest extends DeltaIngestionContractTest
         when(batchLifecycle.startBatch(eq(ACCOUNT), eq(SITE), any())).thenReturn(sessionBatch);
 
         // A cap well below the dataset, but above the 100-record seal threshold.
-        DeltaSyncStateService syncStateService = new DeltaSyncStateService(syncRepo);
+        DeltaSyncStateService syncStateService = new DeltaSyncStateService(syncRepo, mock(com.bitbi.dfm.delta.application.CheckpointDueService.class));
         DeltaSessionCommitService commitService = new DeltaSessionCommitService(
                 changelogSegmentService,
                 new com.bitbi.dfm.delta.application.DeltaSessionCommitTransaction(
                         changelogSegmentService, syncStateService, batchLifecycle,
-                        mock(com.bitbi.dfm.delta.application.DeltaEgressWorker.class), rebaselineService));
+                        mock(com.bitbi.dfm.delta.application.DeltaEgressWorker.class), rebaselineService, mock(com.bitbi.dfm.delta.application.CheckpointDueService.class)));
         DeltaIngestionService capped = new DeltaIngestionService(
                 syncStateService, batchLifecycle, siteSchemaService, commitService, rebaselineService,
                 new DeltaMetrics(new SimpleMeterRegistry()), 150, Long.MAX_VALUE, 3900000L, 300000L,

@@ -44,9 +44,10 @@ class DeltaSessionCommitServiceTest {
     private final BatchLifecycleService batchLifecycleService = mock(BatchLifecycleService.class);
     private final DeltaEgressWorker egressWorker = mock(DeltaEgressWorker.class);
     private final DeltaRebaselineService rebaselineService = mock(DeltaRebaselineService.class);
+    private final CheckpointDueService checkpointDueService = mock(CheckpointDueService.class);
     private final DeltaSessionCommitTransaction transaction =
             new DeltaSessionCommitTransaction(segmentService, syncStateService, batchLifecycleService,
-                    egressWorker, rebaselineService);
+                    egressWorker, rebaselineService, checkpointDueService);
     private final DeltaSessionCommitService commit =
             new DeltaSessionCommitService(segmentService, transaction);
 

@@ -1,5 +1,7 @@
 package com.bitbi.dfm.plugin.application;
 
+import com.bitbi.dfm.delta.application.CheckpointDueService;
+import com.bitbi.dfm.delta.application.DeltaRebaselineCancellationService;
 import com.bitbi.dfm.delta.application.DeltaSyncStateService;
 import com.bitbi.dfm.delta.application.DeltaSyncStateService.SyncStateView;
 import com.bitbi.dfm.delta.domain.CheckpointRepository;
@@ -42,6 +44,8 @@ class BitBiV2QueryServiceTest {
     private SiteRepository siteRepository;
     private DeltaSyncStateService syncStateService;
     private SiteSchemaRepository schemaRepository;
+    private CheckpointDueService checkpointDueService;
+    private DeltaRebaselineCancellationService sessionService;
     private BitBiV2QueryService service;
 
     @BeforeEach
@@ -52,8 +56,10 @@ class BitBiV2QueryServiceTest {
         // The real schema service over a stubbed row, so identity is derived from the stored JSONB
         // shape SubmitSchema writes rather than from a TableSchema built by hand.
         SiteSchemaService schemaService = new SiteSchemaService(schemaRepository, JsonMapper.builder().build());
+        checkpointDueService = mock(CheckpointDueService.class);
+        sessionService = mock(DeltaRebaselineCancellationService.class);
         service = new BitBiV2QueryService(siteRepository, syncStateService, schemaService,
-                mock(CheckpointRepository.class));
+                mock(CheckpointRepository.class), checkpointDueService, sessionService);
     }
 
     private void siteOwnedBy(UUID accountId) {
@@ -148,6 +154,60 @@ class BitBiV2QueryServiceTest {
             assertThat(state.checkpointSeq()).isZero();
             assertThat(state.lastAppliedSeq()).isZero();
             assertThat(state.schemaVersion()).isZero();
+            assertThat(state.historyEmpty()).as("nothing to checkpoint, nothing to wait for").isTrue();
+            assertThat(state.checkpointPending()).isNull();
+        }
+
+        @Test
+        @DisplayName("A full session's standing request is reported, and such a site is not historyEmpty (#408)")
+        void aStandingRequestIsReported() {
+            siteOwnedBy(ACCOUNT);
+            when(syncStateService.getSyncState(SITE))
+                    .thenReturn(new SyncStateView(5_020_646L, 0L, 2, false, false, 0L, 1L));
+            CheckpointDueService.PendingCheckpoint pending = new CheckpointDueService.PendingCheckpoint(
+                    5_020_646L, java.time.LocalDateTime.of(2026, 12, 15, 10, 42, 7), false);
+            when(checkpointDueService.pending(SITE)).thenReturn(Optional.of(pending));
+
+            BitBiV2QueryService.SiteState state = service.state(ACCOUNT, SITE);
+
+            assertThat(state.checkpointPending()).isEqualTo(pending);
+            assertThat(state.historyEmpty()).isFalse();
+        }
+
+        @Test
+        @DisplayName("Records committed without a checkpoint or a request are history, not an empty site (#408)")
+        void committedRecordsAreHistory() {
+            siteOwnedBy(ACCOUNT);
+            when(syncStateService.getSyncState(SITE))
+                    .thenReturn(new SyncStateView(40L, 0L, 0, false, false, 0L, 0L));
+            when(checkpointDueService.hasCommittedHistory(SITE)).thenReturn(true);
+
+            assertThat(service.state(ACCOUNT, SITE).historyEmpty()).isFalse();
+        }
+
+        @Test
+        @DisplayName("A site whose first load is still uploading is not historyEmpty (#408, review round 1)")
+        void anUploadingFirstLoadIsNotEmpty() {
+            // A first FULL_SNAPSHOT that seals for hours holds only provisional segments and writes
+            // its request only at SessionEnd: without the open session, /state would tell Bit BI the
+            // site is empty for the whole upload.
+            siteOwnedBy(ACCOUNT);
+            when(syncStateService.getSyncState(SITE))
+                    .thenReturn(new SyncStateView(0L, 0L, 0, false, false, 0L, 0L));
+            when(sessionService.isSessionOpen(SITE)).thenReturn(true);
+
+            assertThat(service.state(ACCOUNT, SITE).historyEmpty()).isFalse();
+        }
+
+        @Test
+        @DisplayName("A site with a checkpoint is never historyEmpty, and its segments are not even asked about")
+        void aCheckpointIsHistory() {
+            siteOwnedBy(ACCOUNT);
+            when(syncStateService.getSyncState(SITE))
+                    .thenReturn(new SyncStateView(40L, 40L, 0, false, false, 0L, 0L));
+
+            assertThat(service.state(ACCOUNT, SITE).historyEmpty()).isFalse();
+            verify(checkpointDueService, never()).hasCommittedHistory(SITE);
         }
     }
 

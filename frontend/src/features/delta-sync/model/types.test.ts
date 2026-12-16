@@ -41,3 +41,25 @@ describe('deltaSyncStateSchema.nextCheckpointBuildAt (issue #213)', () => {
       .nextCheckpointBuildAt).toBeNull();
   });
 });
+
+describe('deltaSyncStateSchema.checkpointDue (issue #408)', () => {
+  const base = {
+    lastAppliedSeq: 1_155,
+    lastCheckpointSeq: 0,
+    lastCheckpointAt: null,
+    schemaVersion: 1,
+    updatedAt: '2026-07-05T12:00:00Z',
+    rebaselineRequested: false,
+    rebuildRequested: false,
+  };
+
+  it('carries a full session\'s standing request', () => {
+    const due = { forSeq: 1_155, since: '2026-07-05T11:58:00Z', attempts: 1, retryAt: '2026-07-05T12:01:00Z' };
+    expect(deltaSyncStateSchema.parse({ ...base, checkpointDue: due }).checkpointDue).toEqual(due);
+  });
+
+  it('defaults to null, so an older backend still parses and the tab still renders', () => {
+    expect(deltaSyncStateSchema.parse(base).checkpointDue).toBeNull();
+    expect(deltaSyncStateSchema.parse({ ...base, checkpointDue: null }).checkpointDue).toBeNull();
+  });
+});

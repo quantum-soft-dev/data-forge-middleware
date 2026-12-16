@@ -155,6 +155,8 @@ public class DeltaMetrics {
     private final Counter checkpointBuildsDeferred;
     private final Counter checkpointBuildsPartitioned;
     private final Timer checkpointFoldWait;
+    private final Timer checkpointDueWait;
+    private final Counter checkpointDueGivenUp;
     private final DistributionSummary checkpointFoldBytes;
     private final Counter batchParquetReady;
     private final Counter batchParquetFailed;
@@ -225,6 +227,15 @@ public class DeltaMetrics {
                 .tag(APP_TAG_KEY, APP_TAG_VALUE).register(registry);
         this.checkpointFoldWait = Timer.builder("delta.checkpoint.fold.wait")
                 .description("Time a checkpoint build spent waiting for the process's fold budget")
+                .tag(APP_TAG_KEY, APP_TAG_VALUE).register(registry);
+        this.checkpointDueWait = Timer.builder("delta.checkpoint.due.wait")
+                .description("Time from a full session's checkpoint request to the checkpoint that "
+                        + "served it (issue #408)")
+                .tag(APP_TAG_KEY, APP_TAG_VALUE).register(registry);
+        this.checkpointDueGivenUp = Counter.builder("delta.checkpoint.due.given-up")
+                .description("Checkpoint requests the dispatcher stopped offering after "
+                        + "delta.checkpoint.due.max-attempts failed builds; the nightly build still "
+                        + "serves them (issue #408)")
                 .tag(APP_TAG_KEY, APP_TAG_VALUE).register(registry);
         this.checkpointFoldBytes = DistributionSummary.builder("delta.checkpoint.fold.bytes")
                 .description("Peak estimated heap held by one checkpoint build's folded state")
@@ -482,6 +493,27 @@ public class DeltaMetrics {
         if (nanos >= 0) {
             checkpointFoldWait.record(nanos, TimeUnit.NANOSECONDS);
         }
+    }
+
+    /**
+     * Record how long a full session's checkpoint request waited for the checkpoint that served it
+     * (issue #408) — from the commit that wrote it to the pointer write that cleared it, whichever
+     * build that was (the dispatcher's, the nightly one, a forced rebuild).
+     *
+     * @param nanos time waited; negative is ignored
+     */
+    public void recordCheckpointDueWait(long nanos) {
+        if (nanos >= 0) {
+            checkpointDueWait.record(nanos, TimeUnit.NANOSECONDS);
+        }
+    }
+
+    /**
+     * Count a checkpoint request the dispatcher stopped offering after its last allowed failed
+     * build (issue #408). The request stays on the row and the nightly build still serves it.
+     */
+    public void checkpointDueGivenUp() {
+        checkpointDueGivenUp.increment();
     }
 
     /** One table's completed-batch artifact is published and downloadable. */

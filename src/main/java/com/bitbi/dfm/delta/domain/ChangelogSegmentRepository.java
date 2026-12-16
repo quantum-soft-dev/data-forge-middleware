@@ -394,6 +394,16 @@ public interface ChangelogSegmentRepository {
     boolean existsCommittedByBatchId(UUID batchId);
 
     /**
+     * Whether a site has any committed (non-provisional) changelog segment (issue #408). With no
+     * checkpoint and no request, an empty answer means the site has nothing to checkpoint — what
+     * Bit BI's {@code /state} reports as {@code historyEmpty}.
+     *
+     * @param siteId site identifier
+     * @return {@code true} if at least one non-provisional segment of the site exists
+     */
+    boolean existsCommittedBySiteId(UUID siteId);
+
+    /**
      * How much pending queue work a batch's committed segments still carry (issue #212). Read by
      * the batch deleters — batch retention (the deliberate outer horizon of the queues' retry) and
      * the explicit admin delete — so destroying pending work is counted and logged rather than

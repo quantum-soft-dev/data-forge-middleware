@@ -1898,10 +1898,10 @@ catalog-watermark write on every poll of every worker.
 ## The connection pool is smaller than the threads that can ask it for a connection
 
 That is deliberate (issue **#161**), and worth knowing before reading a `connection-timeout` in the
-logs as a bug. The audited background pools declare **36** threads between them — the scheduler (7),
+logs as a bug. The audited background pools declare **37** threads between them — the scheduler (7),
 `pluginExecutor` (10), `pluginExecutionExecutor` (8), `pluginAuditExecutor` (2), the three queue
 workers (2 each), the forced-rebuild executor (1), the batch-parquet lease renewer (1) and the
-checkpoint site-claim lease renewer (1, #345) — before a
+checkpoint site-claim lease renewer (1, #345) and the checkpoint request dispatcher (1, #408) — before a
 single HTTP or gRPC request asks for one, and both request layers are unbounded
 (virtual-thread-per-request, and grpc-java's default cached pool).
 `spring.datasource.hikari.maximum-pool-size` is **10**.
@@ -2136,8 +2136,11 @@ fail independently and do not block other tables. A finished batch that predates
 enqueued by the first click (`409`) and downloads on the next one.
 
 **A site whose first checkpoint is not due yet (issue #213)**: `CheckpointScheduler.buildCheckpoints`
-(`delta.checkpoint.cron`, `0 0 2 * * *` by default) is the only producer of checkpoints apart from an
-operator-forced rebuild, so a site whose FULL_SNAPSHOT commits at 15:45 has none until 02:00. That is
+(`delta.checkpoint.cron`, `0 0 2 * * *` by default) was the only producer of checkpoints apart from an
+operator-forced rebuild, so a site whose FULL_SNAPSHOT commits at 15:45 had none until 02:00. Since
+#408 a full session is followed by a checkpoint built within minutes ("A checkpoint right after every
+full session"), and while its request stands the tab says *queued* instead of naming the next
+scheduled build; what follows still describes a site with no request. That is
 the design, but the lag model could not say it: lag is `lastAppliedSeq − lastCheckpointSeq`, and
 against a pointer of zero every record the site has ever applied counts as backlog — a freshly
 ingested site read as **"Elevated — 1,155 records behind checkpoint"**, with the site-list pill amber
@@ -2524,6 +2527,82 @@ logs it at WARN. Batch retention is not under this claim. After #344 it re-locks
 `FOR UPDATE SKIP LOCKED` in the transaction that deletes it, so a second replica skips a batch the
 first is deleting. The replica verdict for every `@Scheduled` task is kept in
 `ScheduledTaskInventoryTest`.
+
+### A checkpoint right after every full session (issue #408)
+
+A checkpoint used to come only from the nightly cron and from an operator-forced rebuild, so every
+new site, every re-baseline and every first load after a wipe left `checkpointSeq = 0` until 02:00 —
+and a Bit BI v2 consumer, which starts from `/snapshot`, waited up to a day to show anything. Bit BI
+asked for a checkpoint right after every full session. The nightly cron stays.
+
+**The request is durable state, written with the commit.** A full session is exactly a commit with
+`rebaseline = true` — every `FULL_SNAPSHOT`, the first load of a site included. In that commit's own
+transaction, after the reset and the watermark move, `DeltaSessionCommitTransaction` asks
+`CheckpointDueService` to write a request into the site's `site_sync_state` row (V62): the session's
+last seq (`checkpoint_due_seq`), the baseline epoch the reset opened (`checkpoint_due_epoch`) and
+when (`checkpoint_due_at`). A rolled-back commit leaves no request; a restart loses none; a new full
+session replaces it; a wipe and an ordinary re-baseline clear it with the baseline it names. A full
+session that recorded **no** segment writes none — there would be nothing to build, and the request
+would never clear. DELTA and CONTINUOUS sessions write none and still wait for the night. V62 also
+gave every site already waiting for its first checkpoint (pointer 0, at least one committed segment)
+a request for the last seq of the batch holding its first segment.
+
+**Done means covered.** The request is cleared by the very write that moves the checkpoint pointer to
+or past its seq in its epoch (`DeltaSyncStateService.recordCheckpoint`, always under
+`CheckpointEpochGuard`), whichever build that is — the dispatcher's, the nightly one, a forced
+rebuild. A snapshot with a DELTA tail behind it is built in two ticks (#374) and the first ends at the
+snapshot's last seq, which is exactly the request's seq; a nightly build that also folds the tail goes
+further and clears it too.
+
+**The dispatcher only serves it.** `CheckpointDueDispatcher` is one daemon thread per replica, woken
+after the commit that wrote a request and by a `delta.checkpoint.due.sweep-ms` tick (60 s, first run at
+startup). A drain visits every servable request oldest first and builds the site through the per-site
+claim (#345) and the same `buildCheckpoint` the nightly sweep uses, with `mayWait = false`: a fold
+budget held by the 02:00 sweep is not waited for, the next sweep tries again. One thread is deliberate:
+one build at a time matches the fold budget (one per JVM, #178) and keeps the snapshot writers and the
+scratch directory to one build's share; replicas are kept apart per site by the claim, so N replicas
+serve at most N sites at once. Retention is left to the nightly visit.
+
+| How a visit ends | The request |
+|---|---|
+| claim held by another replica | stays; nothing spent |
+| build deferred behind the fold budget | stays; nothing spent |
+| build discarded under a new baseline (#142) | settled: a request of a discarded epoch is dropped |
+| the pod is shutting down | stays; nothing spent (#162) |
+| build returned, pointer reached `forSeq` | cleared |
+| build returned short of `forSeq`, or threw | one attempt spent, paused in the row |
+
+**Failures back off durably.** A failed build spends one attempt (`checkpoint_due_attempts`) and sets
+`checkpoint_due_retry_at`: `delta.checkpoint.due.retry-delay-seconds` (60) doubled per attempt up to
+64x — kept in the row, so neither a minute's sweep nor a restart retries early. The write is scoped to
+the request the dispatcher read (seq, epoch, attempt count), so a straggler cannot charge a new full
+session's request. A throwing build also records the abort the nightly visit would (#224). After
+`delta.checkpoint.due.max-attempts` (7, about two hours) the dispatcher stops offering it: one ERROR
+naming the site and `delta.checkpoint.due.given-up`. The request stays visible and the nightly build
+still serves it. Both keys are refused at startup below 1, by name.
+
+**Visible.** Bit BI v2 `/state` gains `checkpointPending {forSeq, since, state: queued|building}` while
+a request of the current epoch stands (`building` = a live claim on the site) and `historyEmpty`
+(no checkpoint, no request, no committed record, no session uploading). The sync-state REST projections carry
+`checkpointDue {forSeq, since, attempts, retryAt}`, and the Delta Sync tab says the checkpoint is queued
+instead of naming the next nightly build. Meters: `delta.checkpoint.due` (gauge of standing requests —
+every replica reports the same count, read it with `max`), `delta.checkpoint.due.wait` (request to the
+checkpoint that served it), `delta.checkpoint.due.given-up`; one INFO line when a request is written and
+one when a checkpoint serves it.
+
+**Rollback without a deploy**: `delta.checkpoint.due.enabled=false` (`DELTA_CHECKPOINT_DUE_ENABLED`) —
+requests are still written and cleared, only the immediate build is lost and the night serves them.
+The test profile runs with it off so a snapshot one test commits does not start builds in every
+cached context. A pod predating V62's code writes no request and does not clear one on a wipe; the
+dispatcher drops a request of another epoch.
+
+**Bit BI's decoder limits** (recorded with this change because an immediate checkpoint makes the files
+visible sooner): row groups below 256 MB uncompressed — `delta.parquet.row-group-bytes` is 16 MiB, 8 MiB
+on dev (#385); no DELTA encodings — `ParquetCheckpointWriter` sets writer version `PARQUET_1_0`
+explicitly and a test reads the column encodings back from a written file; at most 5 million rows per
+file — **not enforced**: a checkpoint is one file per table, the largest Bit BI client is about
+4.4 million rows across four tables, and splitting a table changes the `/snapshot` contract, so it is
+a ticket of its own.
 
 ### The nightly build does not scale the deployment (issue #350)
 
@@ -3371,6 +3450,7 @@ Micrometer meters for the same events (`delta.sessions.started`, `delta.sessions
 `delta.checkpoint.builds.aborted{reason=frame_too_large|lossy_refold|history_gone|fold_too_large}`,
 `delta.checkpoint.builds.deferred`, `delta.checkpoint.builds.partitioned`,
 `delta.checkpoint.fold.wait`, `delta.checkpoint.fold.bytes`, `delta.checkpoint.tables.given-up`, `delta.s3.read-denied`,
+`delta.checkpoint.due`, `delta.checkpoint.due.wait`, `delta.checkpoint.due.given-up`,
 `delta.parquet.scratch.bytes`, `delta.parquet.scratch.refused{writer=...}`,
 `delta.s3-orphan.candidates{prefix=segments|checkpoints}`,
 `delta.s3-orphan.reclaimed{prefix=segments|checkpoints}`,
@@ -3434,6 +3514,9 @@ even `delta_sessions_started` selects no series. Dots become underscores and eve
 | `delta.checkpoint.builds.aborted{reason=frame_too_large\|lossy_refold\|history_gone\|fold_too_large}` | `delta_checkpoint_builds_aborted_total{reason=...}` |
 | `delta.checkpoint.builds.deferred` | `delta_checkpoint_builds_deferred_total` |
 | `delta.checkpoint.builds.partitioned` | `delta_checkpoint_builds_partitioned_total` |
+| `delta.checkpoint.due` (gauge, #408) | `delta_checkpoint_due` — read with `max`, every replica reports the server-wide count |
+| `delta.checkpoint.due.wait` (timer, #408) | `delta_checkpoint_due_wait_seconds_count` / `_sum` / `_max` |
+| `delta.checkpoint.due.given-up` (#408) | `delta_checkpoint_due_given_up_total` |
 | `delta.checkpoint.tables.given-up` | `delta_checkpoint_tables_given_up` |
 | `delta.s3.read-denied` | `delta_s3_read_denied_total` |
 | `delta.s3-orphan.candidates{prefix=segments\|checkpoints}` | `delta_s3_orphan_candidates_total{prefix=...}` |

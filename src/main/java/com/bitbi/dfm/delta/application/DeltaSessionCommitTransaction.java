@@ -42,17 +42,20 @@ public class DeltaSessionCommitTransaction {
     private final BatchLifecycleService batchLifecycleService;
     private final DeltaEgressWorker egressWorker;
     private final DeltaRebaselineService rebaselineService;
+    private final CheckpointDueService checkpointDueService;
 
     public DeltaSessionCommitTransaction(ChangelogSegmentService changelogSegmentService,
                                          DeltaSyncStateService syncStateService,
                                          BatchLifecycleService batchLifecycleService,
                                          DeltaEgressWorker egressWorker,
-                                         DeltaRebaselineService rebaselineService) {
+                                         DeltaRebaselineService rebaselineService,
+                                         CheckpointDueService checkpointDueService) {
         this.changelogSegmentService = changelogSegmentService;
         this.syncStateService = syncStateService;
         this.batchLifecycleService = batchLifecycleService;
         this.egressWorker = egressWorker;
         this.rebaselineService = rebaselineService;
+        this.checkpointDueService = checkpointDueService;
     }
 
     /**
@@ -99,6 +102,12 @@ public class DeltaSessionCommitTransaction {
             }
         }
         syncStateService.advanceWatermark(siteId, committedSeq);
+        if (rebaseline) {
+            // Issue #408: a full session asks for a checkpoint at its last seq, in this transaction,
+            // so the request exists exactly when the session does. Still on site_sync_state, before
+            // batches. An empty snapshot asks for nothing: there would be nothing to build.
+            checkpointDueService.afterFullSession(siteId, committedSeq, !recorded.isEmpty());
+        }
         // After the watermark: site_sync_state before batches, the lock order of every writer here.
         // The epoch is read after the reset: a FULL_SNAPSHOT's records belong to the epoch it opens.
         if (!recorded.isEmpty()) {

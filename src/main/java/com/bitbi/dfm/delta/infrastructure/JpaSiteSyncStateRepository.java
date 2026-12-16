@@ -1,5 +1,6 @@
 package com.bitbi.dfm.delta.infrastructure;
 
+import com.bitbi.dfm.delta.domain.CheckpointDueTicket;
 import com.bitbi.dfm.delta.domain.SiteSyncState;
 import com.bitbi.dfm.delta.domain.SiteSyncStateRepository;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -9,6 +10,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -40,6 +42,26 @@ public interface JpaSiteSyncStateRepository
     @Override
     @Query("SELECT s.siteId FROM SiteSyncState s WHERE s.rebuildRequested = true")
     List<UUID> findSiteIdsWithRebuildRequested();
+
+    @Override
+    @Query("SELECT new com.bitbi.dfm.delta.domain.CheckpointDueTicket(s.siteId, s.checkpointDueSeq, "
+            + "s.checkpointDueEpoch, s.checkpointDueAttempts, s.checkpointDueAt) "
+            + "FROM SiteSyncState s WHERE s.checkpointDueSeq IS NOT NULL "
+            + "AND s.checkpointDueAttempts < :maxAttempts "
+            + "AND (s.checkpointDueRetryAt IS NULL OR s.checkpointDueRetryAt <= :now) "
+            + "ORDER BY s.checkpointDueAt, s.siteId")
+    List<CheckpointDueTicket> findServableCheckpointDue(@Param("maxAttempts") int maxAttempts,
+                                                        @Param("now") LocalDateTime now);
+
+    @Override
+    @Query("SELECT COUNT(s) FROM SiteSyncState s WHERE s.checkpointDueSeq IS NOT NULL")
+    long countCheckpointDue();
+
+    @Override
+    @Query(nativeQuery = true, value = "SELECT EXISTS (SELECT 1 FROM site_sync_state WHERE site_id = :siteId "
+            + "AND checkpoint_claim_token IS NOT NULL AND checkpoint_claim_expires_at > "
+            + "CAST(current_timestamp AT TIME ZONE 'UTC' AS timestamp))")
+    boolean isCheckpointClaimHeld(@Param("siteId") UUID siteId);
 
     /**
      * Conditional single-statement take of the pending-wipe flag (issue #89): exactly one caller

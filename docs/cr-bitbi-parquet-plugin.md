@@ -82,7 +82,7 @@ existing one, reusing the application services Parquet Export already uses
 | Endpoint (under `/api/v1/plugins/bit-bi/v2`) | Returns |
 |---|---|
 | `GET /sites` | The account's sites (same data as v1) |
-| `GET /sites/{siteId}/state` | `epoch`, `checkpointSeq`, `lastAppliedSeq`, `schemaVersion` |
+| `GET /sites/{siteId}/state` | `epoch`, `checkpointSeq`, `lastAppliedSeq`, `schemaVersion`, `historyEmpty`, and `checkpointPending` while a full session's checkpoint is queued or building (#408) |
 | `GET /sites/{siteId}/schema` | Per table: columns and types, `identity` (`row_hash` or `primary_key`), `primaryKey`, `uniqueKeys` |
 | `GET /sites/{siteId}/snapshot` | One checkpoint Parquet per table, all at `checkpointSeq` |
 | `GET /sites/{siteId}/changes?epoch=&afterSeq=&cursor=&size=` | Completed batches of the current epoch above `afterSeq` (read within `epoch`), in batch order, each with its table manifest |
@@ -135,7 +135,11 @@ Decisions built into the design:
 
 ### Consumer protocol
 
-1. `GET /state`; if `checkpointSeq` is 0, wait for the first checkpoint.
+1. `GET /state`; if `checkpointSeq` is 0, wait for the first checkpoint. Since #408 that is minutes,
+   not a night: every full session is followed by a checkpoint built in the background, and
+   `checkpointPending` (`queued` / `building`, with the `forSeq` it will reach) says it is coming.
+   `historyEmpty: true` means there is nothing to wait for — the site has no committed record and no
+   session is uploading one.
 2. `GET /schema`; load every table from `/snapshot`; store `(epoch, checkpointSeq)` as the watermark.
 3. Poll `/changes?epoch=<watermark epoch>&afterSeq=<watermark seq>`; apply each batch in one transaction, then advance the
    watermark to its `lastSeq`. Re-applying after a crash is safe because the watermark moves with
@@ -203,7 +207,17 @@ pilot starts.
 2. **Batch latency is enough.** Changes are delivered per completed batch; no per-segment feed.
 3. **No sunset date for `/sql-changes` yet.** Phases 4 and 5 are not scheduled; v1 keeps working
    beside v2 until a date is set.
-4. **The snapshot is the nightly checkpoint only.** No on-demand build.
+4. **The snapshot is the nightly checkpoint only.** No on-demand build. *Amended 2026-12-14 at Bit BI's
+   request (#408):* **a checkpoint is built right after every full session** (the first load of a
+   site, a re-baseline, the first load after a wipe) **and nightly; there is still no build on a
+   consumer's request.** The full session's commit writes a durable request into `site_sync_state`
+   (V62) in its own transaction; one dispatcher thread per replica builds it through the same claim
+   (#345) and the same build path (#292/#374) the nightly sweep uses. Bit BI's decoder limits are
+   recorded with it: row groups below 256 MB uncompressed (`delta.parquet.row-group-bytes`, 16 MiB;
+   8 MiB on dev, #385), no DELTA encodings (`PARQUET_1_0` set explicitly), and at most 5 million rows
+   per file — not enforced: a table is one file, the largest Bit BI client is about 4.4 million rows
+   across four tables, and splitting a table into parts changes the `/snapshot` contract, so it is a
+   ticket of its own.
 5. **SQL is not generated on demand.** Rejected for three reasons: retention deletes the changelog
    segments SQL is rendered from unless generation is already pending (#212), so nothing would be
    left to render at request time; `/sql-changes` pages by the generation's creation time, which

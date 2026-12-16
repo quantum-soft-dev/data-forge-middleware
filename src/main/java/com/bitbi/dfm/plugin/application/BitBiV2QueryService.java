@@ -1,5 +1,8 @@
 package com.bitbi.dfm.plugin.application;
 
+import com.bitbi.dfm.delta.application.CheckpointDueService;
+import com.bitbi.dfm.delta.application.CheckpointDueService.PendingCheckpoint;
+import com.bitbi.dfm.delta.application.DeltaRebaselineCancellationService;
 import com.bitbi.dfm.delta.application.DeltaSyncStateService;
 import com.bitbi.dfm.delta.application.DeltaSyncStateService.SyncStateView;
 import com.bitbi.dfm.delta.domain.CheckpointRepository;
@@ -49,15 +52,21 @@ public class BitBiV2QueryService {
     private final DeltaSyncStateService syncStateService;
     private final SiteSchemaService siteSchemaService;
     private final CheckpointRepository checkpointRepository;
+    private final CheckpointDueService checkpointDueService;
+    private final DeltaRebaselineCancellationService sessionService;
 
     public BitBiV2QueryService(SiteRepository siteRepository,
                                DeltaSyncStateService syncStateService,
                                SiteSchemaService siteSchemaService,
-                               CheckpointRepository checkpointRepository) {
+                               CheckpointRepository checkpointRepository,
+                               CheckpointDueService checkpointDueService,
+                               DeltaRebaselineCancellationService sessionService) {
         this.siteRepository = siteRepository;
         this.syncStateService = syncStateService;
         this.siteSchemaService = siteSchemaService;
         this.checkpointRepository = checkpointRepository;
+        this.checkpointDueService = checkpointDueService;
+        this.sessionService = sessionService;
     }
 
     /**
@@ -86,8 +95,16 @@ public class BitBiV2QueryService {
         int schemaVersion = siteSchemaService.findSchema(siteId)
                 .map(SiteSchema::getSchemaVersion)
                 .orElse(0);
+        // Issue #408: a full session's checkpoint request, so a consumer waiting on checkpointSeq can
+        // tell "built in minutes" from "nothing will come", and an empty site from a site in waiting.
+        PendingCheckpoint pending = checkpointDueService.pending(siteId).orElse(null);
+        // An open session counts as history in waiting: a first load uploading for hours has nothing
+        // committed and no request yet, and "empty" would tell the consumer to stop waiting for it.
+        boolean historyEmpty = sync.lastCheckpointSeq() == 0L && pending == null
+                && !checkpointDueService.hasCommittedHistory(siteId)
+                && !sessionService.isSessionOpen(siteId);
         return new SiteState(siteId, sync.baselineEpoch(), sync.lastCheckpointSeq(),
-                sync.lastAppliedSeq(), schemaVersion);
+                sync.lastAppliedSeq(), schemaVersion, pending, historyEmpty);
     }
 
     /**
@@ -176,8 +193,13 @@ public class BitBiV2QueryService {
      * @param checkpointSeq  the seq the current checkpoint snapshots are built at; 0 = none yet
      * @param lastAppliedSeq the highest seq the server has committed
      * @param schemaVersion  the version of the schema {@code /schema} serves; 0 = none submitted
+     * @param checkpointPending a full session's standing checkpoint request (issue #408), or
+     *                       {@code null} when none stands
+     * @param historyEmpty   no checkpoint, no request, no committed record and no open session: the site has nothing
+     *                       to checkpoint, so a consumer waiting for one stops waiting (issue #408)
      */
-    public record SiteState(UUID siteId, long epoch, long checkpointSeq, long lastAppliedSeq, int schemaVersion) {
+    public record SiteState(UUID siteId, long epoch, long checkpointSeq, long lastAppliedSeq, int schemaVersion,
+                            PendingCheckpoint checkpointPending, boolean historyEmpty) {
     }
 
     /**

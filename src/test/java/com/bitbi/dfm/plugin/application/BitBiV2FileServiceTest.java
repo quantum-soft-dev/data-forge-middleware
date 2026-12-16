@@ -74,7 +74,8 @@ class BitBiV2FileServiceTest {
         presignedUrlService = mock(S3PresignedUrlService.class);
         BitBiV2QueryService queryService = new BitBiV2QueryService(siteRepository, syncStateService,
                 new SiteSchemaService(mock(SiteSchemaRepository.class), JsonMapper.builder().build()),
-                checkpointRepository);
+                checkpointRepository, mock(com.bitbi.dfm.delta.application.CheckpointDueService.class),
+                mock(com.bitbi.dfm.delta.application.DeltaRebaselineCancellationService.class));
         changesService = mock(BitBiV2ChangesService.class);
         service = new BitBiV2FileService(queryService, changesService, checkpointStorage, presignedUrlService);
 

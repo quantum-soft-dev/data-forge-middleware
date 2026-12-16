@@ -4,6 +4,8 @@ import com.bitbi.dfm.batch.infrastructure.S3PresignedUrlService;
 import com.bitbi.dfm.config.JacksonConfiguration;
 import com.bitbi.dfm.contract.WireJson;
 import com.bitbi.dfm.delta.application.BatchParquetFinalizationService;
+import com.bitbi.dfm.delta.application.CheckpointDueService;
+import com.bitbi.dfm.delta.application.DeltaRebaselineCancellationService;
 import com.bitbi.dfm.delta.application.DeltaSyncStateService;
 import com.bitbi.dfm.delta.application.DeltaSyncStateService.SyncStateView;
 import com.bitbi.dfm.delta.domain.Checkpoint;
@@ -125,6 +127,12 @@ class BitBiV2ApiContractTest {
     @MockitoBean
     private BatchParquetFinalizationService finalizationService;
 
+    @MockitoBean
+    private CheckpointDueService checkpointDueService;
+
+    @MockitoBean
+    private DeltaRebaselineCancellationService sessionService;
+
     @BeforeEach
     void setUp() {
         when(rateLimiterService.tryConsume(any())).thenReturn(true);
@@ -194,7 +202,24 @@ class BitBiV2ApiContractTest {
 
             assertThat(response.statusCode()).isEqualTo(200);
             WireJson.assertMatches("{\"siteId\":\"" + SITE + "\",\"epoch\":3,\"checkpointSeq\":5020646,"
-                    + "\"lastAppliedSeq\":5023845,\"schemaVersion\":2}", response.body());
+                    + "\"lastAppliedSeq\":5023845,\"schemaVersion\":2,\"historyEmpty\":false}", response.body());
+        }
+
+        @Test
+        @DisplayName("A full session's standing request is reported as checkpointPending (#408)")
+        void answersAPendingCheckpoint() {
+            when(syncStateService.getSyncState(SITE))
+                    .thenReturn(new SyncStateView(5_020_646L, 0L, 2, false, false, 0L, 1L));
+            when(checkpointDueService.pending(SITE)).thenReturn(Optional.of(new CheckpointDueService.PendingCheckpoint(
+                    5_020_646L, java.time.LocalDateTime.of(2026, 12, 15, 10, 42, 7, 123_000_000), true)));
+
+            HttpResponse<String> response = get("/api/v1/plugins/bit-bi/v2/sites/" + SITE + "/state", KEY);
+
+            assertThat(response.statusCode()).isEqualTo(200);
+            WireJson.assertMatches("{\"siteId\":\"" + SITE + "\",\"epoch\":1,\"checkpointSeq\":0,"
+                    + "\"lastAppliedSeq\":5020646,\"schemaVersion\":0,\"historyEmpty\":false,"
+                    + "\"checkpointPending\":{\"forSeq\":5020646,\"since\":\"2026-12-15T10:42:07.123Z\","
+                    + "\"state\":\"building\"}}", response.body());
         }
 
         @Test
@@ -206,7 +231,7 @@ class BitBiV2ApiContractTest {
             HttpResponse<String> response = get("/api/v1/plugins/bit-bi/v2/sites/" + SITE + "/state", KEY);
 
             WireJson.assertMatches("{\"siteId\":\"" + SITE + "\",\"epoch\":0,\"checkpointSeq\":0,"
-                    + "\"lastAppliedSeq\":0,\"schemaVersion\":0}", response.body());
+                    + "\"lastAppliedSeq\":0,\"schemaVersion\":0,\"historyEmpty\":true}", response.body());
         }
     }
 

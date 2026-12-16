@@ -285,4 +285,51 @@ describe('SyncStateShell (F5)', () => {
       expect(screen.getByTestId('lag-headline')).toHaveTextContent('1,155')
     })
   })
+
+  describe('a full session that asked for a checkpoint (issue #408)', () => {
+    const queued: DeltaSyncState = {
+      ...baseState,
+      lastAppliedSeq: 1_155,
+      lastCheckpointSeq: 0,
+      lastCheckpointAt: null,
+      nextCheckpointBuildAt: '2026-07-06T02:00:00Z',
+      checkpointDue: { forSeq: 1_155, since: '2026-07-05T11:58:00Z', attempts: 0, retryAt: null },
+    }
+
+    it('says the checkpoint is queued instead of naming the next scheduled build', () => {
+      render(<SyncStateShell state={queued} now={NOW} />)
+
+      const note = screen.getByTestId('first-checkpoint-note')
+      expect(note).toHaveTextContent(/queued/i)
+      expect(note).toHaveTextContent('seq 1,155')
+      expect(note).not.toHaveTextContent(/next scheduled build/i)
+      expect(note).not.toHaveTextContent(/still missing a day later/i)
+    })
+
+    it('says so even after a failed attempt, with when it is tried again', () => {
+      // The dispatcher records the abort the nightly visit would; the request still stands.
+      render(
+        <SyncStateShell
+          state={{
+            ...queued,
+            lastCheckpointBuildAbort: 'FAILED',
+            lastCheckpointBuildAbortAt: '2026-07-05T11:59:00Z',
+            checkpointDue: { forSeq: 1_155, since: '2026-07-05T11:58:00Z', attempts: 2, retryAt: '2026-07-05T12:04:00Z' },
+          }}
+          now={NOW}
+        />,
+      )
+
+      const note = screen.getByTestId('checkpoint-due-note')
+      expect(note).toHaveTextContent(/queued/i)
+      expect(note).toHaveTextContent(/2 failed attempts · next try/i)
+    })
+
+    it('falls back to the scheduled build once no request stands', () => {
+      render(<SyncStateShell state={{ ...queued, checkpointDue: null }} now={NOW} />)
+
+      expect(screen.queryByTestId('checkpoint-due-note')).not.toBeInTheDocument()
+      expect(screen.getByTestId('first-checkpoint-note')).toHaveTextContent(/next scheduled build/i)
+    })
+  })
 })

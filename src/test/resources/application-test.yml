@@ -35,6 +35,17 @@ delta:
     # value a test that did contend would hang the run for ten minutes before failing, where
     # this fails it as a deferral while there is still something to read.
     fold-wait-seconds: 30
+    due:
+      # Off under test (issue #408): otherwise every FULL_SNAPSHOT a test commits would start a
+      # background checkpoint build in every cached context, racing the tests that build checkpoints
+      # themselves. Requests are still written and cleared. CheckpointAfterFullSessionIntegrationTest
+      # turns it on for its own context.
+      enabled: false
+      # 60 s in production; declared so the fallback tick is slow under test (issue #167).
+      sweep-ms: 3600000
+      # 0 in production (the startup sweep serves what a restart left). Raised under test so the
+      # context that enables the dispatcher does not start by serving other classes' requests.
+      initial-delay-ms: 3600000
   parquet:
     # Production is already 1 h; declare it here so a later cut of the production
     # default cannot silently restore a fast tick under test (issue #167).

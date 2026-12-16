@@ -78,11 +78,11 @@ abstract class DeltaIngestionContractTestSupport {
                 .thenAnswer(preparedSegment());
         when(changelogSegmentService.persistPrepared(any())).thenReturn(segment);
         when(changelogSegmentService.persistPreparedProvisional(any())).thenReturn(segment);
-        DeltaSyncStateService syncStateService = new DeltaSyncStateService(syncRepo);
+        DeltaSyncStateService syncStateService = new DeltaSyncStateService(syncRepo, mock(com.bitbi.dfm.delta.application.CheckpointDueService.class));
         DeltaSessionCommitService commitService = new DeltaSessionCommitService(
                 changelogSegmentService,
                 new DeltaSessionCommitTransaction(changelogSegmentService, syncStateService, batchLifecycle,
-                        mock(DeltaEgressWorker.class), rebaselineService));
+                        mock(DeltaEgressWorker.class), rebaselineService, mock(com.bitbi.dfm.delta.application.CheckpointDueService.class)));
         DeltaIngestionService service = new DeltaIngestionService(
                 syncStateService, batchLifecycle, siteSchemaService, commitService, rebaselineService,
                 new DeltaMetrics(new SimpleMeterRegistry()),

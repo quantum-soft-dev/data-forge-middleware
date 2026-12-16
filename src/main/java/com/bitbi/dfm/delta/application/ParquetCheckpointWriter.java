@@ -12,6 +12,7 @@ import org.apache.avro.data.TimeConversions;
 import org.apache.avro.generic.GenericData;
 import org.apache.avro.generic.GenericRecord;
 import org.apache.parquet.avro.AvroParquetWriter;
+import org.apache.parquet.column.ParquetProperties;
 import org.apache.parquet.conf.PlainParquetConfiguration;
 import org.apache.parquet.hadoop.ParquetWriter;
 import org.apache.parquet.hadoop.metadata.CompressionCodecName;
@@ -60,6 +61,14 @@ public final class ParquetCheckpointWriter {
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ParquetCheckpointWriter.class);
 
     private static final CompressionCodecName CODEC = CompressionCodecName.SNAPPY;
+
+    /**
+     * Data page v1 and the v1 encodings, set explicitly (issue #408): Bit BI's decoder reads neither
+     * data page v2 nor the DELTA encodings, and a checkpoint snapshot is what its {@code /snapshot}
+     * serves. parquet-mr defaults to this today; the constant keeps a library upgrade from changing
+     * the files silently. Pinned by a test that reads the encodings back from a written file.
+     */
+    static final ParquetProperties.WriterVersion WRITER_VERSION = ParquetProperties.WriterVersion.PARQUET_1_0;
 
     private ParquetCheckpointWriter() {
     }
@@ -180,6 +189,7 @@ public final class ParquetCheckpointWriter {
                         .withConf(new PlainParquetConfiguration())
                         .withRowGroupSize(rowGroupBytes)
                         .withCompressionCodec(CODEC)
+                        .withWriterVersion(WRITER_VERSION)
                         .build();
             } catch (IOException e) {
                 throw new UncheckedIOException("Failed to write Parquet file for table " + tableName, e);
@@ -232,6 +242,7 @@ public final class ParquetCheckpointWriter {
                 .withConf(new PlainParquetConfiguration())
                 .withRowGroupSize(rowGroupBytes)
                 .withCompressionCodec(CODEC)
+                .withWriterVersion(WRITER_VERSION)
                 .build()) {
             for (GenericRecord record : records) {
                 writer.write(record);

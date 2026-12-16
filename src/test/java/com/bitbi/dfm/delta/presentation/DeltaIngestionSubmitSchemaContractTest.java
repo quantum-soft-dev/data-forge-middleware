@@ -48,7 +48,7 @@ class DeltaIngestionSubmitSchemaContractTest {
     @BeforeEach
     void setUp() throws IOException {
         DeltaIngestionService service = new DeltaIngestionService(
-                new DeltaSyncStateService(mock(SiteSyncStateRepository.class)),
+                new DeltaSyncStateService(mock(SiteSyncStateRepository.class), mock(com.bitbi.dfm.delta.application.CheckpointDueService.class)),
                 mock(BatchLifecycleService.class),
                 siteSchemaService,
                 mock(DeltaSessionCommitService.class),

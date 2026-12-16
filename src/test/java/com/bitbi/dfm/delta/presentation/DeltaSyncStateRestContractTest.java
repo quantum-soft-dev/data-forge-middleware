@@ -150,6 +150,41 @@ class DeltaSyncStateRestContractTest extends BaseIntegrationTest {
         }
 
         @Test
+        @DisplayName("reports a full session's standing checkpoint request (#408)")
+        void shouldReportTheCheckpointRequest() throws Exception {
+            seedSyncState(OWNED_SITE);
+            jdbc.update("UPDATE site_sync_state SET last_checkpoint_seq = 0, checkpoint_due_seq = 4821, "
+                    + "checkpoint_due_epoch = baseline_epoch, checkpoint_due_at = '2026-07-05 12:30:00', "
+                    + "checkpoint_due_attempts = 2, checkpoint_due_retry_at = '2026-07-05 12:34:00' "
+                    + "WHERE site_id = ?", OWNED_SITE);
+
+            mockMvc.perform(get(USER_URL.formatted(OWNED_SITE))
+                            .header("Authorization", "Bearer " + MOCK_USER_JWT))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.checkpointDue.forSeq").value(4821))
+                    .andExpect(jsonPath("$.checkpointDue.since").value("2026-07-05T12:30:00Z"))
+                    .andExpect(jsonPath("$.checkpointDue.attempts").value(2))
+                    .andExpect(jsonPath("$.checkpointDue.retryAt").value("2026-07-05T12:34:00Z"));
+        }
+
+        @Test
+        @DisplayName("reports no checkpoint request when none stands, or when it names a discarded epoch")
+        void shouldReportNoCheckpointRequest() throws Exception {
+            seedSyncState(OWNED_SITE);
+            mockMvc.perform(get(USER_URL.formatted(OWNED_SITE))
+                            .header("Authorization", "Bearer " + MOCK_USER_JWT))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.checkpointDue").value(nullValue()));
+
+            jdbc.update("UPDATE site_sync_state SET checkpoint_due_seq = 10, checkpoint_due_epoch = baseline_epoch - 1, "
+                    + "checkpoint_due_at = '2026-07-05 12:30:00' WHERE site_id = ?", OWNED_SITE);
+            mockMvc.perform(get(USER_URL.formatted(OWNED_SITE))
+                            .header("Authorization", "Bearer " + MOCK_USER_JWT))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.checkpointDue").value(nullValue()));
+        }
+
+        @Test
         @DisplayName("names when the scheduled checkpoint build next runs")
         void shouldNameTheNextScheduledBuild() throws Exception {
             // Issue #213: a site whose first checkpoint is not due yet used to read as a backlog,
@@ -214,7 +249,8 @@ class DeltaSyncStateRestContractTest extends BaseIntegrationTest {
                             .header("Authorization", "Bearer " + MOCK_ADMIN_JWT))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.lastAppliedSeq").value(4821))
-                    .andExpect(jsonPath("$.rebuildRequested").value(true));
+                    .andExpect(jsonPath("$.rebuildRequested").value(true))
+                    .andExpect(jsonPath("$.checkpointDue").value(nullValue()));
         }
 
         @Test

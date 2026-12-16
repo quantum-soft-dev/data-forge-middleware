@@ -104,6 +104,8 @@ class ScheduledTaskInventoryTest {
         tasks.put("com.bitbi.dfm.delta.application.BatchParquetFinalizationWorker#sweep", Cost.HANDOFF);
         tasks.put("com.bitbi.dfm.delta.application.DeltaEgressWorker#sweep", Cost.HANDOFF);
         tasks.put("com.bitbi.dfm.plugin.application.DeltaSqlSweepWorker#sweep", Cost.HANDOFF);
+        // The checkpoint request dispatcher (issue #408): the same hand-off, to its one thread.
+        tasks.put("com.bitbi.dfm.delta.application.CheckpointDueDispatcher#sweep", Cost.HANDOFF);
         // One listing per scratch directory, plus the deletes; the tick whose timeliness the sizing
         // note in docs/delta-client-v2-guide.md depends on.
         tasks.put("com.bitbi.dfm.delta.application.ParquetScratchOrphanSweeper#sweep", Cost.SHORT);
@@ -183,6 +185,10 @@ class ScheduledTaskInventoryTest {
         tasks.put("com.bitbi.dfm.plugin.application.DeltaSqlSweepWorker#sweep",
                 new ReplicaSafety(Replicas.IDEMPOTENT, "as egress, and uk_sql_gen_source_batch makes "
                         + "the loser adopt the winner's generation (#246, sql.generation.claims.lost)"));
+        tasks.put("com.bitbi.dfm.delta.application.CheckpointDueDispatcher#sweep",
+                new ReplicaSafety(Replicas.COORDINATED, "each build runs under the per-site "
+                        + "CheckpointSiteClaim (#345); a site claimed elsewhere is skipped, and the "
+                        + "request's failure write is conditional on the request it read (#408)"));
         tasks.put("com.bitbi.dfm.delta.application.ParquetScratchOrphanSweeper#sweep",
                 new ReplicaSafety(Replicas.POD_LOCAL, "the scratch directory is a pod-private "
                         + "emptyDir (#131/#141)"));

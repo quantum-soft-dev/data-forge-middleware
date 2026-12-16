@@ -93,6 +93,19 @@ public class DeltaRebaselineCancellationService {
     }
 
     /**
+     * Whether the site has a live session of any mode (issue #408). A first load that seals for hours
+     * holds only provisional segments and writes its checkpoint request only at {@code SessionEnd},
+     * so Bit BI's {@code historyEmpty} reads this to keep saying "something is coming" meanwhile.
+     *
+     * @param siteId site identifier
+     * @return {@code true} when a session the timeout sweeper would not reap is open
+     */
+    @Transactional(readOnly = true)
+    public boolean isSessionOpen(UUID siteId) {
+        return liveSession(siteId).isPresent();
+    }
+
+    /**
      * The site's open session, unless it has been silent long enough for the timeout sweeper to
      * reap it — a batch left behind by a dropped session must not read as a running one.
      */

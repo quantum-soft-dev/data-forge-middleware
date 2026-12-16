@@ -519,21 +519,35 @@ Where the site's history stands — what a consumer compares its watermark `(epo
 
 **Response (200 OK)**:
 ```json
-{"siteId":"0199baac-f852-753f-6fc3-7c994fc38654","epoch":3,"checkpointSeq":5020646,"lastAppliedSeq":5023845,"schemaVersion":2}
+{"siteId":"0199baac-f852-753f-6fc3-7c994fc38654","epoch":3,"checkpointSeq":5020646,"lastAppliedSeq":5023845,"schemaVersion":2,"historyEmpty":false}
+```
+
+While a full session's checkpoint is queued or being built (issue #408):
+
+```json
+{"siteId":"0199baac-f852-753f-6fc3-7c994fc38654","epoch":4,"checkpointSeq":0,"lastAppliedSeq":5023845,"schemaVersion":2,"historyEmpty":false,"checkpointPending":{"forSeq":5023845,"since":"2026-12-14T16:45:12.123Z","state":"queued"}}
 ```
 
 | Field | Meaning |
 |-------|---------|
 | `epoch` | The site's baseline epoch. It moves on a **history wipe** and on a **re-baseline** (a client's full `FULL_SNAPSHOT` that replaces the site's history) and on nothing else. A value different from the one stored with your watermark means every row you hold belongs to a discarded history: clear the site's tables and reload. It is not the ingestion client's `generation`, which a re-baseline does not move |
-| `checkpointSeq` | The seq the current checkpoint snapshots are built at. `0` = no checkpoint yet (a new site, or right after a wipe or a re-baseline): wait for the nightly build |
+| `checkpointSeq` | The seq the current checkpoint snapshots are built at. `0` = no checkpoint yet (a new site, or right after a wipe or a re-baseline). Since #408 every full session (the first load of a site, a re-baseline, the first load after a wipe) is followed by a checkpoint built in the background, usually within minutes; `checkpointPending` says it is coming |
 | `lastAppliedSeq` | The highest seq the server has committed |
 | `schemaVersion` | The version of the schema `/schema` serves; `0` = none submitted. When it moves, read `/schema` again before applying anything new |
+| `historyEmpty` | `true` while the site has no checkpoint, no checkpoint request, no committed record and no session uploading: nothing will be built until the client sends data, so stop waiting and show an empty site. It is `false` while a first load is uploading (which can take hours before anything is committed) and turns `false` for good with the first committed records. Not terminal |
+| `checkpointPending` | Present while a full session's checkpoint request stands, **absent** otherwise. `forSeq` is the full session's last seq — the checkpoint that serves it reaches `checkpointSeq >= forSeq`; `since` is when the request was written; `state` is `building` while a build of the site is running and `queued` otherwise. A request that stays for hours means its build keeps failing; the nightly build still serves it |
 
 A site that has never synced answers zeros everywhere:
 
 ```json
-{"siteId":"0199baac-f852-753f-6fc3-7c994fc38654","epoch":0,"checkpointSeq":0,"lastAppliedSeq":0,"schemaVersion":0}
+{"siteId":"0199baac-f852-753f-6fc3-7c994fc38654","epoch":0,"checkpointSeq":0,"lastAppliedSeq":0,"schemaVersion":0,"historyEmpty":true}
 ```
+
+**When a checkpoint is built** (issue #408): right after every full session, in the background,
+and every night. A full session that recorded nothing (an empty source) asks for no checkpoint —
+`historyEmpty` says so. A checkpoint snapshot is written as Parquet with writer version
+`PARQUET_1_0` (data page v1, no DELTA encodings) and row groups bounded by
+`delta.parquet.row-group-bytes`; a table is one file whatever its row count.
 
 ### GET /api/v1/plugins/bit-bi/v2/sites/{siteId}/schema
 
@@ -559,7 +573,8 @@ submitted schema answers:
 
 ### GET /api/v1/plugins/bit-bi/v2/sites/{siteId}/snapshot
 
-The site's nightly checkpoint: one Parquet file per table, **every one at the same seq**,
+The site's current checkpoint — built after every full session and every night (issue #408): one
+Parquet file per table, **every one at the same seq**,
 `checkpointSeq` — the value `/state` answers. Load every `ready` table, then store
 `(epoch, checkpointSeq)` as your watermark; the changes after it are exactly what the changes feed
 will serve above that seq.
