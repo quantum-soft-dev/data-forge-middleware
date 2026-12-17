@@ -781,6 +781,35 @@ pages/{feature}/            # Route pages
 - Migrations current at **V63**; next migration is **V64** (do not reuse numbers)
 
 ## Recent Changes
+- period-folders-proto-contract: The period-folders wire contract is in `delta-ingestion.proto`
+  before any of its behaviour is (issue #413, package П0 of epic #407). The client owns this change
+  (dbf-data-extractor#176, CR §4) and its `DeltaWireContractTests` compares its proto with the one
+  DFM merged, so the contract has to be on `develop` before the client can pin it — the order of
+  #369. The file is the client's text byte for byte (25439 bytes, `git hash-object`
+  `b372b0e18173077feab078d771a88d2c7c9d496f`); it adds `SyncFolders` / `ListFolders`,
+  `SyncStateResponse.features = 6`, `SchemaRequest.folders = 2`, `SchemaResponse.folder_schema_versions
+  = 3`, `SessionStart.folder_key = 7`, `ChangeRecord.folder = 8`, `SessionEnd.per_folder = 4`,
+  `ServerError.folder_keys = 5`, `SessionMode.FOLDER_SNAPSHOT = 3` and `ErrorCode` 13–15
+  (`FOLDER_REQUIRED`, `FOLDER_RETIRED`, `FOLDER_NOT_LOADED`), and changes no existing field, number
+  or type. **The server implements none of it**: the two RPCs answer the generated base's
+  `UNIMPLEMENTED`, `features` is never filled (`"folders/1"` waits for П2–П6), and the new fields
+  are not read. **One behaviour change, found by the client session**: `onSessionStart` let a mode
+  it did not know (`UNRECOGNIZED`) fall past the gap check (DELTA/CONTINUOUS) and the re-baseline
+  branch (FULL_SNAPSHOT) and run as an ordinary session, its name stored in `batches.session_mode` —
+  and with the new proto, mode 3 would have taken that path under the name `FOLDER_SNAPSHOT` until
+  П4. Session modes are now an allow-list (`DELTA`, `FULL_SNAPSHOT`, `CONTINUOUS`); anything else is
+  refused with gRPC `INVALID_ARGUMENT` — a status, not a `ServerError`, since no `ErrorCode` names it
+  — checked before the epoch guard, `ensureDefaultFolder` and the batch, so a refused session leaves
+  nothing behind. The three implemented modes behave as before. The comment on
+  `ChangeRecord.row_hash` keeps #373's clauses (never recomputed or verified; match DELETE by `key`;
+  empty = older client) — the client restored them in the pinned text. **Tests**: `DeltaIngestionFolderContractOnlyTest` — `FOLDER_SNAPSHOT` and mode value 99
+  refused with no event, no batch and no `default` (red before the allow-list), the three modes still
+  open, both folder RPCs `UNIMPLEMENTED`, `features` empty. **Not deployed by this ticket**: a
+  `deploy-dev/*` tag is a release to Bit BI's production sites (CR §10), and the client's pin is
+  recorded as "not deployed at pin time". No REST, DTO, migration (**V64 stays next**),
+  `specs/NNN-*`, configuration-key, metric, S3-key or frontend change. See
+  `docs/delta-client-v2-guide.md` ("Period folders: every site has the folder `default`"),
+  `docs/delta-v2-wire-contract-answers.md` (§13).
 - period-folders-site-folders: Every site has period folders, and a site that declared none is the
   folder `default` (issue #410, package П1 of epic #407; CR `documents/cr-period-folders.ru.md` rev. 5
   in quantum-soft-dev/dbf-data-extractor, spec `specs/046-period-folders/`). The epic splits a site's

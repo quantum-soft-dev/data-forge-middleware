@@ -210,6 +210,24 @@ capability then rather than let the inference rot.
 
 ---
 
+## 13. Period folders — the contract precedes its implementation (#413)
+
+The folder contract (dbf-data-extractor#176, CR `documents/cr-period-folders.ru.md` §4) was written
+on the client side, and for this change the client's text is the reference: the server's
+`delta-ingestion.proto` is that text byte for byte (`git hash-object` =
+`b372b0e18173077feab078d771a88d2c7c9d496f`), merged by the PR of #413 so the client can pin the
+merged commit. It is wire-compatible with the previous proto: every existing field, number and type
+is unchanged, and the additions are new fields, two unary RPCs, one `SessionMode` value (3) and
+`ErrorCode` 13–15.
+
+The server implements none of it in that PR. `features` is empty, `SyncFolders` / `ListFolders`
+answer `UNIMPLEMENTED`, the new fields are not read, and a `SessionStart` with `FOLDER_SNAPSHOT` or
+an unknown mode value is refused with gRPC `INVALID_ARGUMENT`. The pin is therefore recorded on the
+client as "not deployed at pin time": no deployment is needed for it, since a client uses nothing
+new before the server announces `"folders/1"`.
+
+---
+
 ## Settled — nothing outstanding
 
 The three questions this document originally left open were answered by the client team on
