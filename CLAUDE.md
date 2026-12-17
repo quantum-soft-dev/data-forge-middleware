@@ -781,6 +781,42 @@ pages/{feature}/            # Route pages
 - Migrations current at **V63**; next migration is **V64** (do not reuse numbers)
 
 ## Recent Changes
+- period-folders-site-folders: Every site has period folders, and a site that declared none is the
+  folder `default` (issue #410, package П1 of epic #407; CR `documents/cr-period-folders.ru.md` rev. 5
+  in quantum-soft-dev/dbf-data-extractor, spec `specs/046-period-folders/`). The epic splits a site's
+  data into **Site → Folder → Table** so the Loader can send the current period and its archives
+  apart; it lands package by package, one sub-ticket and one PR each, under one rule: for a site with
+  the single folder `default` nothing a client sees changes. П1 changes nothing observable.
+  **V63** adds `site_folders` (PK `(site_id, folder_key)`, key `^[a-z][a-z0-9_]{0,15}$`, role
+  `CURRENT`/`ARCHIVE`, status `ACTIVE`/`SOURCE_UNAVAILABLE`/`RETIRED`, load state `PENDING`/`COMPLETE`,
+  `ordinal` as a checked uint32, `schema_version`, `generation`, `last_full_session_seq`,
+  `display_name` NULL until a Loader declares one; a partial unique index keeps one `CURRENT` among
+  the non-retired folders; a retired folder is never current and carries `retired_at`; rows are never
+  deleted, which is what forbids reusing a key; `ON DELETE CASCADE` from `sites`) and
+  `site_sync_state.legacy_folder_key` / `checkpoint_legacy_folder_key` (default `default`, unmapped
+  until П11). **The backfill** gives `default` to every site with history — applied or checkpointed
+  seqs, segments, batches, checkpoints or a schema — with its load state read from `site_sync_state`
+  alone (`COMPLETE` when something was applied or checkpointed and no re-baseline is pending), never
+  from a `FULL_SNAPSHOT` batch, which retention removes; `last_full_session_seq` is the current
+  epoch's last completed snapshot while that batch exists, else 0. **The second path**: an old
+  Loader's first request — a `SubmitSchema` with tables, or any `SessionStart` past the generation
+  guard — calls new `SiteFolderService.ensureDefaultFolder`, one native statement that creates
+  `default` (`CURRENT`, `ACTIVE`, `PENDING`) only when the site has no folder at all, so concurrent
+  first requests create one row and a site with folders (even only a retired one) is left alone;
+  `GetSyncState` creates nothing. The aggregate lives in `site/` (`SiteFolder`, `SiteFolderId`,
+  `FolderRole`, `FolderStatus`, `FolderLoadState`, `SiteFolderRepository`, `JpaSiteFolderRepository`).
+  **Not done here, by plan decision 7**: nothing moves a folder's state yet (commit → `COMPLETE`, wipe
+  → `PENDING`, schema version); П3 and П6 move them and re-derive them in their own migrations from
+  the same source. **Tests**: `SiteFoldersMigrationIntegrationTest` (V63 on a database of its own:
+  applied, retention-pruned, re-baseline-pending, checkpoint-only, legacy-batch and schema-only sites,
+  no folder without history, every constraint, cascade), `SiteFolderServiceIntegrationTest` (values,
+  idempotence, a site with only a retired folder left alone, eight concurrent first requests → one
+  row, read mapping), `DeltaIngestionDefaultFolderContractTest` and the `SubmitSchema`/`GetSyncState`
+  contract tests. **Mutation-proven**: dropping `NOT EXISTS` reddens the retired-folder case (the
+  one-current index alone would have hidden it); dropping the epoch or re-baseline condition reddens
+  the backfill; dropping either ingestion call reddens its contract test. No REST, gRPC, proto, DTO,
+  configuration-key, metric, S3-key or frontend change; **V63 is taken, V64 is next** (#405 renumbers
+  if it lands later). See `docs/delta-client-v2-guide.md` ("Period folders").
 - checkpoint-after-full-session: A checkpoint is built right after every full session, not only at
   night (issue #408, spec `specs/045-checkpoint-after-full-session/`; Bit BI asked for it after the
   v2 contract's decision 4, which said "the snapshot is the nightly checkpoint only"). A v2 consumer

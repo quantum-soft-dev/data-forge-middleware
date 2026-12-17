@@ -24,9 +24,10 @@
 15. [Error codes & recovery actions](#error-codes--recovery-actions)
 16. [Schema JSON / type mapping](#schema-json--type-mapping)
 17. [What the server produces (egress)](#what-the-server-produces-egress)
-18. [End-to-end example (pseudocode)](#end-to-end-example-pseudocode)
-19. [Troubleshooting](#troubleshooting)
-20. [Server-side observability](#server-side-observability-83)
+18. [Period folders: every site has the folder `default`](#period-folders-every-site-has-the-folder-default-407)
+19. [End-to-end example (pseudocode)](#end-to-end-example-pseudocode)
+20. [Troubleshooting](#troubleshooting)
+21. [Server-side observability](#server-side-observability-83)
 
 ---
 
@@ -3324,6 +3325,42 @@ a steady rate means ingestion commits are failing after their upload, and is wor
 a whole failed 1000-key chunk, which would report a bucket-wide denial as a trickle). Nothing is
 lost — the next sweep sees the same keys — so a sustained rate is a permissions or availability
 problem.
+
+---
+
+## Period folders: every site has the folder `default` (#407)
+
+A site's data is being split into period folders: **Site → Folder → Table** (epic #407; the CR is
+`documents/cr-period-folders.ru.md` in quantum-soft-dev/dbf-data-extractor). The accounting
+application opens a new folder per period, the Loader will read the current folder and the
+archives, and DFM keeps them apart. The work lands package by package, and each package keeps one
+rule: **for a site with the single folder `default`, nothing a client sees changes** — not in gRPC,
+not in Bit BI v2, not in S3 keys. The proto does not change until the packages that need it.
+
+**What exists after package П1 (#410).** A table `site_folders` (V63), one row per folder of a
+site: key, display name, ordinal, role (`CURRENT`/`ARCHIVE`), status (`ACTIVE`/
+`SOURCE_UNAVAILABLE`/`RETIRED`), load state (`PENDING`/`COMPLETE`), schema version, generation and
+the last full session's seq. Exactly one `CURRENT` folder per site among the non-retired ones, and
+rows are never deleted, so a key is never reused. A site that declared no folders has one,
+`default`, and every byte already on DFM is that folder's data. Nothing is moved or reloaded.
+
+`default` appears by three paths only:
+
+1. **The migration** gives it to every site with history (applied seqs, segments, batches,
+   checkpoints or a schema). Its load state comes from `site_sync_state` alone — `COMPLETE` when
+   something was applied or checkpointed and no re-baseline is pending — never from the presence
+   of a `FULL_SNAPSHOT` batch, which retention removes after 45 days.
+2. **An old Loader's first request** to a site with no folders: a `SubmitSchema` carrying tables, or
+   any session past the generation guard. One statement creates `default` (`CURRENT`, `ACTIVE`,
+   `PENDING`) if and only if the site has no folder at all; concurrent first requests create one
+   row. `GetSyncState` creates nothing.
+3. **A new Loader's first `SyncFolders`** — a later package, with the proto.
+
+**What П1 deliberately does not do.** It creates folders and does not move their state: a committed
+full session does not yet mark `default` `COMPLETE`, a wipe does not yet return it to `PENDING`, a
+schema does not yet move its version. Nothing reads these fields before the packages that move them
+(П3 for schemas, П6 for the commit and the wipe), and each of those re-derives its fields in its own
+migration from the same source the П1 migration used.
 
 ---
 
