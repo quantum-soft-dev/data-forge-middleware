@@ -3335,7 +3335,7 @@ A site's data is being split into period folders: **Site → Folder → Table** 
 application opens a new folder per period, the Loader will read the current folder and the
 archives, and DFM keeps them apart. The work lands package by package, and each package keeps one
 rule: **for a site with the single folder `default`, nothing a client sees changes** — not in gRPC,
-not in Bit BI v2, not in S3 keys. The proto does not change until the packages that need it.
+not in Bit BI v2, not in S3 keys.
 
 **What exists after package П1 (#410).** A table `site_folders` (V63), one row per folder of a
 site: key, display name, ordinal, role (`CURRENT`/`ARCHIVE`), status (`ACTIVE`/
@@ -3361,6 +3361,24 @@ full session does not yet mark `default` `COMPLETE`, a wipe does not yet return 
 schema does not yet move its version. Nothing reads these fields before the packages that move them
 (П3 for schemas, П6 for the commit and the wipe), and each of those re-derives its fields in its own
 migration from the same source the П1 migration used.
+
+**The contract is in the proto before its behaviour is (#413).** `delta-ingestion.proto` carries the
+whole folder contract of CR §4 — `SyncFolders`, `ListFolders`, `SyncStateResponse.features`,
+`SchemaRequest.folders`, `SessionStart.folder_key`, `ChangeRecord.folder`, `SessionEnd.per_folder`,
+`ServerError.folder_keys`, `SessionMode.FOLDER_SNAPSHOT` and error codes 13–15 — and the server
+implements none of it yet. The text is the client's, byte for byte (the client owns this change and
+pins the commit DFM merged). What a client must rely on until the implementing packages land:
+
+- `SyncStateResponse.features` is **empty**. `"folders/1"` is the only signal that the server
+  implements folders; without it a client uses the folder `default` and sends nothing folder-scoped.
+- `SyncFolders` and `ListFolders` answer gRPC `UNIMPLEMENTED`.
+- A `SessionStart` whose mode is `FOLDER_SNAPSHOT`, or any mode value this server does not know, is
+  refused with gRPC `INVALID_ARGUMENT` before a batch is opened and before `default` is created.
+  Before #413 an unknown mode value ran as an ordinary session with no gap check and its name
+  stored on the batch; `DELTA`, `FULL_SNAPSHOT` and `CONTINUOUS` behave as before.
+- The new fields are not read. A record's `folder`, a session's `folder_key`, `per_folder` and
+  `SchemaRequest.folders` are ignored by this build, which is exactly why a client must not send
+  them before `"folders/1"`: tables of different periods with one name would be merged silently.
 
 ---
 

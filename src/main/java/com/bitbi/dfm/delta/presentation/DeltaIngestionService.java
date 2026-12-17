@@ -339,6 +339,14 @@ public class DeltaIngestionService extends DeltaIngestionGrpc.DeltaIngestionImpl
         }
     }
 
+    /**
+     * The session modes this server implements. An allow-list rather than a refusal of the known
+     * unimplemented one, so a mode a later proto adds is refused until its handling lands.
+     */
+    private static boolean isImplemented(SessionMode mode) {
+        return mode == SessionMode.DELTA || mode == SessionMode.FULL_SNAPSHOT || mode == SessionMode.CONTINUOUS;
+    }
+
     private static SchemaUploadRequestDto toDto(SchemaRequest request) {
         Map<String, SchemaUploadRequestDto.TableSchemaDto> tables = new LinkedHashMap<>();
         request.getTablesMap().forEach((name, table) -> {
@@ -624,6 +632,24 @@ public class DeltaIngestionService extends DeltaIngestionGrpc.DeltaIngestionImpl
                                 + "generation={}",
                         siteId, start.getMode(), start.getFirstSeq(), start.getSchemaVersion(),
                         start.getGeneration());
+
+                // Only the modes this server implements open a session (issue #413). The proto
+                // already carries FOLDER_SNAPSHOT, whose handling is a later package of #407, and a
+                // newer client may send a mode this build has never heard of (UNRECOGNIZED). Either
+                // used to fall past the gap check (DELTA / CONTINUOUS) and the re-baseline branch
+                // (FULL_SNAPSHOT) and run as an ordinary session, its name stored on the batch.
+                // Refused first: before the epoch guard, the folder `default` and the batch, so a
+                // refused session leaves nothing behind. A gRPC status, not a ServerError — no
+                // ErrorCode names it and no RecoveryAction recovers from it.
+                if (!isImplemented(start.getMode())) {
+                    String message = "Session mode " + start.getMode() + " (" + start.getModeValue()
+                            + ") is not supported by this server";
+                    logger.warn("Delta session refused: siteId={}, reason={}", siteId, message);
+                    abortBatch();
+                    closed = true;
+                    responseObserver.onError(Status.INVALID_ARGUMENT.withDescription(message).asRuntimeException());
+                    return;
+                }
 
                 SyncStateView state = syncStateService.getSyncState(siteId);
 

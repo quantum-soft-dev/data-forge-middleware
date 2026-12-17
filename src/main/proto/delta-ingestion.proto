@@ -4,8 +4,19 @@
 //
 // One service handles the full ingestion lifecycle:
 //   - GetSyncState : resume helper, returns server watermark + recovery action
+//   - SyncFolders  : declares the site's period folders; every run, before reading
+//   - ListFolders  : read-only view of the site's folders
 //   - SubmitSchema : table structure (columns, PK, unique keys); only on change
 //   - StreamChanges: bidirectional stream; one stream = one session = one batch
+//
+// Period folders (dbf-data-extractor#176, CR documents/cr-period-folders.ru.md): Site -> Folder ->
+// Table. A folder is a namespace of tables inside a site, not a unit of consistency — seq, the
+// session, the epoch (generation) and the site schema_version stay per site. A table's identity is
+// (folder key, table name); the folder is never glued into the table name. Every site has at least
+// one folder: a site that declared none is the reserved folder `default`, and an empty folder field
+// on the wire means `default` (CR §2.3). A client sends anything folder-scoped only after the server
+// announced "folders/1" in SyncStateResponse.features: an older server would ignore the unknown
+// fields and merge same-named tables of different periods without an error.
 //
 // A "session" maps onto the existing Batch aggregate (start -> records -> commit).
 // A "full snapshot" (bootstrap / re-baseline) is just a session whose records are
@@ -30,6 +41,19 @@ service DeltaIngestion {
   // to align the client watermark with the server and learn whether a full
   // re-baseline is required (e.g. after a detected gap or changelog pruning).
   rpc GetSyncState (SyncStateRequest) returns (SyncStateResponse);
+
+  // Declare ALL folders of the Loader's configuration — key, display name, role, source status,
+  // ordinal — including archives not loaded yet. Called on every run after GetSyncState and before
+  // reading files; idempotent. A separate call because SubmitSchema is skipped when no schema
+  // changed and a no-op run opens no session: without it, a pending archive, an archive back from
+  // source_unavailable or a role change would never reach the server (CR §4.2). Only after
+  // "folders/1"; an older server answers UNIMPLEMENTED.
+  rpc SyncFolders (FolderInventory) returns (FolderInventoryResponse);
+
+  // Read-only folder list. SyncFolders mutates and needs every key in the request, so it cannot be
+  // used to learn the keys — which is what a client adopting an existing site needs (CR §4.2). Not a
+  // field of SyncStateResponse: GetSyncState is polled every 5 minutes and needs no folder list.
+  rpc ListFolders (SyncStateRequest) returns (FolderInventoryResponse);
 
   // Submit / replace the full table schema for the site. Required before the
   // first session. Re-sent only when source table structure changes.
@@ -65,6 +89,99 @@ message SyncStateResponse {
   // cannot tell "server too old to know about epochs" from "server says epoch 0". Absent means the
   // former, and only the former.
   optional uint64 generation = 5;
+  // Capabilities of this server beyond the base contract. "folders/1" = it implements the period
+  // folders (CR §4.1). A client without it may use the folder `default` only, exactly as before; a
+  // client configured with any other folder stops before reading. A list of strings rather than a
+  // flag so the next capability needs no field; absent (an older server) is the empty list.
+  repeated string features = 6;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Period folders (CR §2.1, §4.2)
+// ─────────────────────────────────────────────────────────────────────────────
+
+message FolderInventory {
+  string                     site_id = 1;
+  // Every folder of the Loader's configuration (replace-on-write for the set of declared folders).
+  // A folder the server knows but the request omits becomes FOLDER_STATUS_SOURCE_UNAVAILABLE — its
+  // data stays — and, if it was current, an archive; nothing ever becomes retired by omission.
+  // INVALID_ARGUMENT for the whole request when: not exactly one FOLDER_ROLE_CURRENT; a repeated
+  // key; role or source_status UNSPECIFIED; a malformed key or display name; a retired folder
+  // declared current; `default` declared on a site whose folders do not include it.
+  repeated FolderDeclaration folders = 2;
+}
+
+message FolderDeclaration {
+  // [a-z][a-z0-9_]{0,15}, assigned once by the Configurator, never changed (not by a rename, not by
+  // a move on disk) and never reused, even after retirement; `default` is reserved (CR §2.1, §2.3).
+  string             folder_key    = 1;
+  // Unicode as is (Hebrew), NFC, 1-255 characters, no control characters; changes freely.
+  string             display_name  = 2;
+  // Exactly one current folder; switching it in one call is atomic, so there is never a moment
+  // with none or two.
+  FolderRole         role          = 3;
+  // Whether the Loader can read the folder's source now. Only the Loader moves a folder between
+  // available and unavailable; retirement is a DFM operator's act and is not declared here.
+  FolderSourceStatus source_status = 4;
+  // Order of the period: greater is later, 0 = unknown. Ties are allowed. The Configurator takes
+  // the year from the folder name when it finds one. There are no period dates on the wire: the
+  // Loader does not know them, and without an order neither the key (`f…`) nor the free-text name
+  // can sort periods (CR §2.1).
+  uint32             ordinal       = 5;
+}
+
+// Enum values carry a prefix: proto3 enum values share the package scope, where UNKNOWN, DELTA and
+// INSERT are already taken.
+enum FolderRole {
+  FOLDER_ROLE_UNSPECIFIED = 0; // never valid in a request: proto3 sends nothing for 0
+  FOLDER_ROLE_CURRENT     = 1; // the period the source application writes now
+  FOLDER_ROLE_ARCHIVE     = 2; // a past period, connected read-only
+}
+
+enum FolderSourceStatus {
+  FOLDER_SOURCE_UNSPECIFIED = 0; // never valid in a request
+  FOLDER_SOURCE_AVAILABLE   = 1;
+  FOLDER_SOURCE_UNAVAILABLE = 2; // e.g. an archive share is offline; the server keeps its data
+}
+
+message FolderInventoryResponse {
+  // Every folder of the site, retired ones included: a retired folder stays listed without files
+  // rather than disappearing. The source of truth for load_state — the Loader decides from it
+  // which folders to load with full sessions.
+  repeated FolderState folders = 1;
+}
+
+message FolderState {
+  string          folder_key            = 1;
+  string          display_name          = 2; // empty = never declared (a migrated `default`)
+  FolderRole      role                  = 3;
+  FolderStatus    status                = 4;
+  FolderLoadState load_state            = 5;
+  // Version of this folder's schema: grows only when this folder's schema changes. 0 = none yet.
+  int32           schema_version        = 6;
+  // Grows on every committed full replacement of this folder; monotonic for the life of
+  // (site, folder_key), across epochs and wipes.
+  uint64          generation            = 7;
+  // last_seq of this folder's last committed full session in the current epoch; 0 = none or
+  // unknown. A site FULL_SNAPSHOT resets it for every other folder.
+  uint64          last_full_session_seq = 8;
+  uint32          ordinal               = 9; // as declared; 0 = unknown
+}
+
+enum FolderStatus {
+  FOLDER_STATUS_UNSPECIFIED        = 0;
+  FOLDER_STATUS_ACTIVE             = 1;
+  FOLDER_STATUS_SOURCE_UNAVAILABLE = 2; // the Loader cannot read it now; its data on the server is intact
+  FOLDER_STATUS_RETIRED            = 3; // set only by a DFM operator, final; the key is never reused
+}
+
+enum FolderLoadState {
+  FOLDER_LOAD_UNSPECIFIED = 0;
+  FOLDER_LOAD_PENDING     = 1; // declared, no full session in the current epoch
+  // A full session of the folder is open. Derived from the open batch, never stored: a broken or
+  // refused session closes the batch and the folder is pending again without a rollback.
+  FOLDER_LOAD_LOADING     = 2;
+  FOLDER_LOAD_COMPLETE    = 3; // a full session was committed in the current epoch
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -72,13 +189,34 @@ message SyncStateResponse {
 // ─────────────────────────────────────────────────────────────────────────────
 
 message SchemaRequest {
-  // Full schema for ALL tables (replace-on-write).
+  // Full schema for ALL tables (replace-on-write). From a Loader that does not know folders this is
+  // the schema of the folder `default`, accepted while `default` is the site's current folder.
+  // Exactly one of `tables` and `folders` is filled: both, or neither, is INVALID_ARGUMENT.
   map<string, TableSchema> tables = 1;
+  // Per-folder schemas (a Loader that knows folders). Replace-on-write applies only to the folders
+  // sent: a folder missing from the request keeps its schema, or one unreachable archive — or one
+  // unreadable file in it — would drop every table of that archive from the server (CR §4.3).
+  // SubmitSchema is unary and has no ServerError: a folder refusal is FAILED_PRECONDITION whose
+  // status description starts with the code name and a colon — `FOLDER_REQUIRED:` (a folder not in
+  // the inventory, or `tables` while the current folder is not `default`), `FOLDER_RETIRED:`.
+  repeated FolderSchema    folders = 2;
+}
+
+message FolderSchema {
+  string                   folder_key = 1;
+  // May be empty: a declared folder without tables is a legitimate state. The first write of a
+  // folder's schema, empty included, sets its version to >= 1, because version 0 reads as "no
+  // schema" to SessionStart and the Loader.
+  map<string, TableSchema> tables     = 2;
 }
 
 message SchemaResponse {
-  int32                      schema_version = 1;
-  google.protobuf.Timestamp  updated_at     = 2;
+  // Site version, checked by SessionStart. Grows when at least one folder's schema changed — not on
+  // every submit, as before the folders.
+  int32                      schema_version         = 1;
+  google.protobuf.Timestamp  updated_at             = 2;
+  // Version of each folder after the write, keyed by folder key.
+  map<string, int32>         folder_schema_versions = 3;
 }
 
 message TableSchema {
@@ -114,7 +252,12 @@ message ClientEvent {
 
 message SessionStart {
   SessionMode mode              = 1;
-  uint64      first_seq         = 2; // seq of the first ChangeRecord in this session
+  // seq of the first ChangeRecord in this session — except in a full session that names a folder
+  // (folder_key set, FULL_SNAPSHOT or FOLDER_SNAPSHOT): there it is the seq of the folder's reset
+  // marker, and the records follow from first_seq + 1. The marker has no message of its own —
+  // SessionStart already carries the folder and first_seq — and it exists so that an empty folder
+  // still gets a seq, a batch and a checkpoint target (CR §4.5).
+  uint64      first_seq         = 2;
   int32       schema_version    = 3; // schema the records were produced against
   string      client_session_id = 4; // client-generated; idempotency + resume key
   // Field 5 is NOT free. The dbf-data-extractor client ships a `bool snapshot = 5` (its
@@ -129,6 +272,11 @@ message SessionStart {
   // a site (0 -> 1) was unguarded, because a client faithfully echoing epoch 0 was indistinguishable
   // from one that had never heard of the field.
   optional uint64 generation   = 6;
+  // Folder of a full session (FULL_SNAPSHOT, FOLDER_SNAPSHOT); empty for DELTA and CONTINUOUS,
+  // whose records may span folders — each ChangeRecord names its own. A FULL_SNAPSHOT names the
+  // site's current folder (empty = `default` from a Loader that does not know folders). Set, it
+  // also moves first_seq to the reset marker, see above.
+  string folder_key = 7;
 }
 
 enum SessionMode {
@@ -136,6 +284,11 @@ enum SessionMode {
   FULL_SNAPSHOT = 1; // bootstrap or re-baseline; all records are INSERTs
   CONTINUOUS    = 2; // long-lived delta stream; server seals segments on size/time and
                      // emits SessionCommitted per sealed segment; no SessionEnd (CR §9)
+  // Full replacement of ONE folder (SessionStart.folder_key): a period rollover, an archive loaded
+  // or reloaded, a standing full_snapshot mode. Unlike FULL_SNAPSHOT it keeps the site's epoch,
+  // watermark and every other folder — so it needs first_seq == server_last_seq + 1 (else
+  // SEQUENCE_GAP), and RESUME_FROM does not apply: a broken one starts over (CR §4.4, §5.1).
+  FOLDER_SNAPSHOT = 3;
 }
 
 message ChangeRecord {
@@ -145,12 +298,17 @@ message ChangeRecord {
   map<string, Value>        key       = 4; // PK values; for keyless tables = all columns
   map<string, Value>        data      = 5; // INSERT: full row; UPDATE: changed cols; DELETE: empty
   google.protobuf.Timestamp source_ts = 6; // source commit time (optional)
-  // Client-assigned identity of the row within `table` (dbf-data-extractor#156/#157): the 32-byte
-  // SHA-256 of the client's canonical row form. Opaque to the server — never recomputed or
-  // verified. Stable for the same row across runs; a DELETE carries the value its INSERT carried
-  // (a row inserted before this field existed was stored without one, so match DELETE by `key`).
-  // Empty = absent (older client). Additive: `key` keeps the full row and stays authoritative.
+  // Client-assigned identity of the row within `table` (#156/#157): the 32-byte SHA-256 of the
+  // client's canonical row form (`RowChange.RowKey`, `baseline_row.row_key`). Opaque to the server.
+  // Stable for the same row across runs — pinned by RowHashStabilityTests. A DELETE carries the
+  // baseline's stored key, i.e. the value its INSERT carried when that INSERT was sent with one.
+  // Additive: `key` keeps the full row and stays authoritative for matching.
   bytes                     row_hash  = 7;
+  // Folder key of the record's table; empty = `default` (CR §2.3). A Loader that knows folders
+  // always fills it, `default` included. Not part of row_hash: a row carried unchanged into the
+  // next period keeps its hash, and equal hashes across folders are a diagnostic for consumers,
+  // never a reason to deduplicate.
+  string                    folder    = 8;
 }
 
 enum Op {
@@ -160,9 +318,24 @@ enum Op {
 }
 
 message SessionEnd {
-  uint64                       last_seq  = 1; // seq of the last ChangeRecord
-  map<string, TableStats>      per_table = 2; // for reconciliation
-  string                       content_hash = 3; // hash over records, for integrity
+  // seq of the last ChangeRecord; in a full session that names a folder, the seq of the reset
+  // marker when the session carries no record (last_seq == first_seq), else of the last record.
+  uint64                       last_seq  = 1;
+  // For reconciliation, from a Loader that does not know folders (the folder `default`).
+  map<string, TableStats>      per_table = 2;
+  // Hash over records, for integrity. A record whose folder is not `default` puts
+  // `F<len>:<folder><US>` before its table token; `default` and an empty folder keep today's bytes.
+  // The reset marker is not hashed.
+  string                       content_hash = 3;
+  // For reconciliation, from a Loader that knows folders: folder key -> table -> counts, matched
+  // exactly like per_table but on (folder, table). Exactly one of per_table / per_folder. A full
+  // session lists its folder with EVERY table of that folder's schema, zero counts included, so a
+  // table that lost all its rows is reconciled too; DELTA and CONTINUOUS list touched tables only.
+  map<string, FolderStats>     per_folder = 4;
+}
+
+message FolderStats {
+  map<string, TableStats> per_table = 1;
 }
 
 message TableStats {
@@ -205,6 +378,10 @@ message ServerError {
   string         message = 2;
   RecoveryAction action  = 3; // what the client should do next
   uint64         resume_from_seq = 4;
+  // For codes 13-15: the folders the refusal is about. A field, not the message text, because a
+  // DELTA or CONTINUOUS session carries records of several folders and the client recovers each
+  // named folder on its own.
+  repeated string folder_keys = 5;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -235,6 +412,17 @@ enum ErrorCode {
   SCHEMA_REQUIRED      = 10; // no schema on file; SubmitSchema and retry (a snapshot hits the same wall)
   CONCURRENT_BATCH_LIMIT = 11; // account-wide session cap reached; back off and retry later
   GENERATION_MISMATCH  = 12; // session generation != server generation (site history was wiped)
+  // 13..15: period folders (CR §4.4). Code-first for a Loader that knows folders — `action` does not
+  // override them, each has one recovery, and ServerError.folder_keys names the folders. `action`
+  // is set for a Loader that does not know these codes, so that it still does the right thing.
+  FOLDER_REQUIRED      = 13; // folder not in the inventory, or no folder while the current one is
+                             // not `default`; action PROCEED (an old Loader would mix periods).
+                             // Recovery: SyncFolders and retry once
+  FOLDER_RETIRED       = 14; // record, schema or full session for a retired folder; action PROCEED.
+                             // Recovery: stop reading the named folders
+  FOLDER_NOT_LOADED    = 15; // DELTA/CONTINUOUS into a folder whose load_state is not complete;
+                             // action NEED_REBASELINE (= reload `default` for an old Loader).
+                             // Recovery: a full session of each named folder, then DELTA
 }
 
 // Typed scalar value. Mirrors the JSONL value typing of CDC v1, but typed on the

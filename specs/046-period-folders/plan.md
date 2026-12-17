@@ -41,3 +41,20 @@ taken while implementing, package by package.
 9. **`site_sync_state.legacy_folder_key` / `checkpoint_legacy_folder_key`** are added with the
    default `default` and not mapped yet: П11 maps and moves them. The second is nullable, since a
    wipe empties it (CR §5.1).
+
+## П0 — the folder contract in the proto, no behaviour (#413)
+
+1. **The proto lands alone, ahead of П2–П6.** The client's `DeltaWireContractTests` compares its
+   proto with the one DFM merged, so the contract has to be on `develop` before the client can pin
+   it — the order of #369. The file is the client's text byte for byte; nothing in it is edited
+   here, including comments (the DELETE-by-`key` clause #373 added to `row_hash` is gone from the
+   proto comment and stays in the client guide).
+2. **Session modes are an allow-list.** `DELTA`, `FULL_SNAPSHOT` and `CONTINUOUS` open a session;
+   anything else is refused. Refusing only `FOLDER_SNAPSHOT` would leave the next added mode
+   running as an ordinary session, which is the defect this closes for `UNRECOGNIZED`.
+3. **The refusal is a gRPC status, `INVALID_ARGUMENT`,** not a `ServerError`: no `ErrorCode` names
+   it and no `RecoveryAction` recovers from it. It is checked first — before the epoch guard,
+   `ensureDefaultFolder` and the batch — so a refused session leaves nothing behind.
+4. **Nothing else is implemented:** `SyncFolders` / `ListFolders` are the generated base's
+   `UNIMPLEMENTED`, `features` is never filled, the new fields are not read. П4 replaces the
+   refusal of `FOLDER_SNAPSHOT` with its handling.
