@@ -215,7 +215,7 @@ capability then rather than let the inference rot.
 The folder contract (dbf-data-extractor#176, CR `documents/cr-period-folders.ru.md` §4) was written
 on the client side, and for this change the client's text is the reference: the server's
 `delta-ingestion.proto` is that text byte for byte (`git hash-object` =
-`3bc1b75dcd7b0840b2e74300c67ef23dafaac86b`), merged by the PR of #413 so the client can pin the
+`b372b0e18173077feab078d771a88d2c7c9d496f`), merged by the PR of #413 so the client can pin the
 merged commit. It is wire-compatible with the previous proto: every existing field, number and type
 is unchanged, and the additions are new fields, two unary RPCs, one `SessionMode` value (3) and
 `ErrorCode` 13–15.

@@ -23,8 +23,8 @@ observable changes** — not in gRPC, not in Bit BI v2, not in S3 keys. Packages
 
 | Package | Ticket | Status |
 |---|---|---|
-| П1 `site_folders`, migration to `default` | #410 | in progress |
 | П0 the folder contract in `delta-ingestion.proto`, no behaviour | #413 | in progress |
+| П1 `site_folders`, migration to `default` | #410 | in progress |
 | П7 `folder_key` in DB keys, per-folder stats, full-session metadata | #411 | blocked by #410 |
 | П2–П6, П8–П14 | filed as they become startable | — |
 

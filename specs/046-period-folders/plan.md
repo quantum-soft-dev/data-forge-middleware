@@ -47,8 +47,7 @@ taken while implementing, package by package.
 1. **The proto lands alone, ahead of П2–П6.** The client's `DeltaWireContractTests` compares its
    proto with the one DFM merged, so the contract has to be on `develop` before the client can pin
    it — the order of #369. The file is the client's text byte for byte; nothing in it is edited
-   here, including comments (the DELETE-by-`key` clause #373 added to `row_hash` is gone from the
-   proto comment and stays in the client guide).
+   here, including comments (the client restored #373's clauses on `row_hash` in the pinned text).
 2. **Session modes are an allow-list.** `DELTA`, `FULL_SNAPSHOT` and `CONTINUOUS` open a session;
    anything else is refused. Refusing only `FOLDER_SNAPSHOT` would leave the next added mode
    running as an ordinary session, which is the defect this closes for `UNRECOGNIZED`.

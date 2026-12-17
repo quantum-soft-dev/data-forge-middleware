@@ -9,6 +9,6 @@
 
 ## П0 — the folder contract in the proto, no behaviour (#413)
 
-- [x] T05 `delta-ingestion.proto` replaced with the client's text, blob `3bc1b75d…`
+- [x] T05 `delta-ingestion.proto` replaced with the client's text, blob `b372b0e1…`
 - [x] T06 `SessionStart` with `FOLDER_SNAPSHOT` or an unknown mode refused `INVALID_ARGUMENT`; folder RPCs `UNIMPLEMENTED`; no feature announced — `DeltaIngestionFolderContractOnlyTest`
 - [x] T07 Docs: `docs/delta-client-v2-guide.md`, `docs/delta-v2-wire-contract-answers.md`, journals
