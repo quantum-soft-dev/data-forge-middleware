@@ -146,7 +146,7 @@ _This file is the single source of dev rules (the spec-kit constitution is inten
 ### Conventions
 - **Spec-driven**: each feature → `specs/NNN-name/` (spec → plan → tasks). Skills: `/specify`, `/plan`, `/tasks`, `/implement`, `/analyze`, `/clarify`. Larger design changes → `docs/cr-*.md`.
 - **Conventional Commits**: `feat(scope):`, `fix(scope):`, `chore:`, `ci:`, `docs:`.
-- **Migrations (Flyway)**: forward-only, sequential `V{N}__description.sql`; never edit an applied migration; backward-compatible defaults for new NOT NULL columns. Current at **V62**, next is **V63**. `MigrationDocumentationConsistencyTest` derives these values from the migration filenames and guards both agent instruction files against drift; Gradle tracks the docs and migration directory as test inputs, and the pre-commit hook runs the `com.bitbi.dfm.documentation.*` guards, this one included, for any commit touching a path outside its backend, frontend and manifest branches — docs, migrations, scripts, configuration (#342) — while a backend commit runs the whole fast gate instead.
+- **Migrations (Flyway)**: forward-only, sequential `V{N}__description.sql`; never edit an applied migration; backward-compatible defaults for new NOT NULL columns. Current at **V63**, next is **V64**. `MigrationDocumentationConsistencyTest` derives these values from the migration filenames and guards both agent instruction files against drift; Gradle tracks the docs and migration directory as test inputs, and the pre-commit hook runs the `com.bitbi.dfm.documentation.*` guards, this one included, for any commit touching a path outside its backend, frontend and manifest branches — docs, migrations, scripts, configuration (#342) — while a backend commit runs the whole fast gate instead.
 - **Follow-ups**: a finding out of scope first goes looking for an existing ticket on the same **theme** — open and closed, related-but-not-identical included. An open match gets the evidence as a comment, so the ticket grows into one run-sized problem instead of a sibling appearing. A closed match is **never reopened**: a stale observation (the fix is already in `develop`, the worktree is just older) needs nothing at all, and only a true regression — reproducing on current `origin/develop` — gets a new issue linking the old one and the fixing commit. A closed match carrying **`duplicate`** is the exception to "stale": it was closed by another ticket's work, which may still be open (three of the seventeen labelled closes are today), so read the absorber named in its closing comment and look at *its* state — and ask the search for labels, not just titles. Only when the theme has no ticket yet is one filed, framed as the theme (root cause / subsystem), and its body states three things before it is filed — the files it expects to touch, whether it needs a Flyway migration or a `specs/NNN-*` directory, and which open tickets live in those same files ("none found" is valid). `.github/ISSUE_TEMPLATE/task.yml` carries those three as required form fields; a ticket filed with `gh issue create --body` gets no form, so the same sections are written by hand. A keyword search *does* find these tickets — #190 and #200 both open with "SQL regeneration" — but nothing in the process asked anyone to run it, and the colliding pairs surfaced only because somebody read every open ticket in one sitting. A file list makes that check mechanical instead of something somebody has to think to do. `/github-issue-runner` reads those lines at step 2b where they exist, and still re-checks by grep. The full rule, the search method and the reasoning live in **`CLAUDE.md`** → "Follow-ups" and "Every follow-up says what it will touch"; this file is the condensed mirror.
 - **Absorbed tickets carry `duplicate`**: closing a ticket folded into another (`folds #NNN`) auto-moves its card to `Done` via project 16's enabled `Item closed` workflow, so `Done` mixes a ticket closed by its own PR with one closed by somebody else's — the 2026-08-19 pass read eight such closes (not all of them; see the census in `CLAUDE.md`), four with the absorber still open, the sharpest #200 (`priority: high`, unfixed) in `Done` under a blocked #190, indistinguishable from #143/#162/#204/#214 whose work really did land. Whoever closes a ticket as absorbed applies the **`duplicate`** label **and** comments naming the absorber and whether it is still open. The label means the durable fact *closed by another ticket's work, not its own PR* — not "still unfixed", a reading the closer cannot know and which decays (#200 was labelled as unfixed and #190 merged the next day) — so every absorbed close is labelled and the absorber's own state answers whether it shipped. The card stays in `Done`: a separate column would be overwritten by that same workflow on every close. `Done` minus `duplicate` is the work that closed on its own merits. Reasoning and the rejected options live in **`CLAUDE.md`** → "A ticket closed as absorbed carries `duplicate`"; this file is the condensed mirror.
 - **Closed tickets keep no `status: *` label**: the column is `Done`; the live labels are a state machine for open work. `gh issue list --label "status: in progress"` and `/merge`'s `--label "status: ready to merge"` are read across states often enough that a closed ticket wearing one is a wrong answer (#89 still read in progress a month after it shipped). Every close route strips every `status:*` actually present — query then remove, because `gh issue edit --remove-label` 404s on a label that is not on the issue, which is why `/merge` naming only `ready to merge` + `in review` was the defect. The backstop is `.github/workflows/strip-closed-status-labels.yml` (`issues: closed` + weekly sweep). A scheduled auto-strip is worth having here (the predicate is mechanical) and was declined as a journal guard on #205. Full rule in **`CLAUDE.md`** → "Status lives in two places".
@@ -262,9 +262,45 @@ pages/{feature}/            # Route pages
 - gRPC + Protobuf (Delta Client v2 ingestion, port 9090) (022-delta-client-v2)
 - PostgreSQL 16 (partitioned `error_logs` table), Flyway 12 (016-global-error-handling)
 - PostgreSQL 16: `site_schemas` (JSONB), `device_authorizations`, `app_settings` tables (019, Auth V2)
-- Migrations current at **V62**; next migration is **V63** (do not reuse numbers)
+- Migrations current at **V63**; next migration is **V64** (do not reuse numbers)
 
 ## Recent Changes
+- period-folders-site-folders: Every site has period folders, and a site that declared none is the
+  folder `default` (issue #410, package П1 of epic #407; CR `documents/cr-period-folders.ru.md` rev. 5
+  in quantum-soft-dev/dbf-data-extractor, spec `specs/046-period-folders/`). The epic splits a site's
+  data into **Site → Folder → Table** so the Loader can send the current period and its archives
+  apart; it lands package by package, one sub-ticket and one PR each, under one rule: for a site with
+  the single folder `default` nothing a client sees changes. П1 changes nothing observable.
+  **V63** adds `site_folders` (PK `(site_id, folder_key)`, key `^[a-z][a-z0-9_]{0,15}$`, role
+  `CURRENT`/`ARCHIVE`, status `ACTIVE`/`SOURCE_UNAVAILABLE`/`RETIRED`, load state `PENDING`/`COMPLETE`,
+  `ordinal` as a checked uint32, `schema_version`, `generation`, `last_full_session_seq`,
+  `display_name` NULL until a Loader declares one; a partial unique index keeps one `CURRENT` among
+  the non-retired folders; a retired folder is never current and carries `retired_at`; rows are never
+  deleted, which is what forbids reusing a key; `ON DELETE CASCADE` from `sites`) and
+  `site_sync_state.legacy_folder_key` / `checkpoint_legacy_folder_key` (default `default`, unmapped
+  until П11). **The backfill** gives `default` to every site with history — applied or checkpointed
+  seqs, segments, batches, checkpoints or a schema — with its load state read from `site_sync_state`
+  alone (`COMPLETE` when something was applied or checkpointed and no re-baseline is pending), never
+  from a `FULL_SNAPSHOT` batch, which retention removes; `last_full_session_seq` is the current
+  epoch's last completed snapshot while that batch exists, else 0. **The second path**: an old
+  Loader's first request — a `SubmitSchema` with tables, or any `SessionStart` past the generation
+  guard — calls new `SiteFolderService.ensureDefaultFolder`, one native statement that creates
+  `default` (`CURRENT`, `ACTIVE`, `PENDING`) only when the site has no folder at all, so concurrent
+  first requests create one row and a site with folders (even only a retired one) is left alone;
+  `GetSyncState` creates nothing. The aggregate lives in `site/` (`SiteFolder`, `SiteFolderId`,
+  `FolderRole`, `FolderStatus`, `FolderLoadState`, `SiteFolderRepository`, `JpaSiteFolderRepository`).
+  **Not done here, by plan decision 7**: nothing moves a folder's state yet (commit → `COMPLETE`, wipe
+  → `PENDING`, schema version); П3 and П6 move them and re-derive them in their own migrations from
+  the same source. **Tests**: `SiteFoldersMigrationIntegrationTest` (V63 on a database of its own:
+  applied, retention-pruned, re-baseline-pending, checkpoint-only, legacy-batch and schema-only sites,
+  no folder without history, every constraint, cascade), `SiteFolderServiceIntegrationTest` (values,
+  idempotence, a site with only a retired folder left alone, eight concurrent first requests → one
+  row, read mapping), `DeltaIngestionDefaultFolderContractTest` and the `SubmitSchema`/`GetSyncState`
+  contract tests. **Mutation-proven**: dropping `NOT EXISTS` reddens the retired-folder case (the
+  one-current index alone would have hidden it); dropping the epoch or re-baseline condition reddens
+  the backfill; dropping either ingestion call reddens its contract test. No REST, gRPC, proto, DTO,
+  configuration-key, metric, S3-key or frontend change; **V63 is taken, V64 is next** (#405 renumbers
+  if it lands later). See `docs/delta-client-v2-guide.md` ("Period folders").
 - checkpoint-after-full-session: A checkpoint is built right after every full session, not only at
   night (issue #408, spec `specs/045-checkpoint-after-full-session/`; Bit BI asked for it after the
   v2 contract's decision 4, which said "the snapshot is the nightly checkpoint only"). A v2 consumer

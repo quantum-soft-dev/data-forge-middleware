@@ -18,6 +18,7 @@ import io.grpc.inprocess.InProcessChannelBuilder;
 import io.grpc.inprocess.InProcessServerBuilder;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -30,6 +31,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -41,6 +44,8 @@ class DeltaIngestionSubmitSchemaContractTest {
     private static final UUID SITE = UUID.randomUUID();
 
     private final SiteSchemaService siteSchemaService = mock(SiteSchemaService.class);
+    private final com.bitbi.dfm.site.application.SiteFolderService siteFolderService =
+            mock(com.bitbi.dfm.site.application.SiteFolderService.class);
     private Server server;
     private ManagedChannel channel;
     private DeltaIngestionGrpc.DeltaIngestionBlockingStub stub;
@@ -53,6 +58,7 @@ class DeltaIngestionSubmitSchemaContractTest {
                 siteSchemaService,
                 mock(DeltaSessionCommitService.class),
                 mock(com.bitbi.dfm.delta.application.DeltaRebaselineService.class),
+                siteFolderService,
                 new DeltaMetrics(new SimpleMeterRegistry()), 2000000, Long.MAX_VALUE, 3900000L, 300000L, 16777216L, 500, 25000);
         String name = InProcessServerBuilder.generateName();
         server = InProcessServerBuilder.forName(name)
@@ -80,6 +86,20 @@ class DeltaIngestionSubmitSchemaContractTest {
         SchemaResponse response = stub.submitSchema(schemaRequest());
 
         assertEquals(3, response.getSchemaVersion());
+        verify(siteFolderService).ensureDefaultFolder(SITE);
+    }
+
+    @Test
+    @DisplayName("a schema with no table creates no folder (#410: only SubmitSchema with tables is a first request)")
+    void emptySchemaCreatesNoFolder() {
+        SiteSchema saved = mock(SiteSchema.class);
+        when(saved.getSchemaVersion()).thenReturn(1);
+        when(saved.getUpdatedAt()).thenReturn(LocalDateTime.now(ZoneOffset.UTC));
+        when(siteSchemaService.upsertSchema(eq(SITE), any())).thenReturn(saved);
+
+        stub.submitSchema(SchemaRequest.newBuilder().build());
+
+        verify(siteFolderService, never()).ensureDefaultFolder(any());
     }
 
     @Test
@@ -91,6 +111,7 @@ class DeltaIngestionSubmitSchemaContractTest {
                 assertThrows(StatusRuntimeException.class, () -> stub.submitSchema(schemaRequest()));
 
         assertEquals(Status.Code.INVALID_ARGUMENT, ex.getStatus().getCode());
+        verify(siteFolderService, never()).ensureDefaultFolder(any());
     }
 
     private static SchemaRequest schemaRequest() {

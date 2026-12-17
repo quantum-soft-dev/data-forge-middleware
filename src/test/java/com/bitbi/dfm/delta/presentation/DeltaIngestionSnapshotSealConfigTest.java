@@ -101,6 +101,7 @@ class DeltaIngestionSnapshotSealConfigTest {
                 mock(SiteSchemaService.class),
                 mock(DeltaSessionCommitService.class),
                 mock(DeltaRebaselineService.class),
+                mock(com.bitbi.dfm.site.application.SiteFolderService.class),
                 mock(DeltaMetrics.class),
                 maxSessionRecords,
                 64L * 1024 * 1024,  // explicit budget: the auto one varies with the test JVM's heap

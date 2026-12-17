@@ -11,6 +11,7 @@ import com.bitbi.dfm.delta.application.RowHash;
 import com.bitbi.dfm.delta.application.SessionTotals;
 import com.bitbi.dfm.delta.application.DeltaSyncStateService.SyncStateView;
 import com.bitbi.dfm.delta.grpc.v2.*;
+import com.bitbi.dfm.site.application.SiteFolderService;
 import com.bitbi.dfm.site.application.SiteSchemaService;
 import com.bitbi.dfm.site.domain.SiteSchema;
 import com.bitbi.dfm.site.domain.TableSchema;
@@ -67,6 +68,7 @@ public class DeltaIngestionService extends DeltaIngestionGrpc.DeltaIngestionImpl
     private final SiteSchemaService siteSchemaService;
     private final DeltaSessionCommitService commitService;
     private final DeltaRebaselineService rebaselineService;
+    private final SiteFolderService siteFolderService;
     private final DeltaMetrics metrics;
     /** Max records one session may buffer before the server rejects it (OOM guard). */
     private final int maxSessionRecords;
@@ -103,6 +105,7 @@ public class DeltaIngestionService extends DeltaIngestionGrpc.DeltaIngestionImpl
                                  SiteSchemaService siteSchemaService,
                                  DeltaSessionCommitService commitService,
                                  DeltaRebaselineService rebaselineService,
+                                 SiteFolderService siteFolderService,
                                  DeltaMetrics metrics,
                                  @org.springframework.beans.factory.annotation.Value(
                                          "${delta.ingestion.max-session-records:2000000}") int maxSessionRecords,
@@ -123,6 +126,7 @@ public class DeltaIngestionService extends DeltaIngestionGrpc.DeltaIngestionImpl
         this.siteSchemaService = siteSchemaService;
         this.commitService = commitService;
         this.rebaselineService = rebaselineService;
+        this.siteFolderService = siteFolderService;
         this.metrics = metrics;
         this.maxSessionRecords = maxSessionRecords;
         this.maxSessionBytes = resolveMaxSessionBytes(maxSessionBytes);
@@ -310,6 +314,11 @@ public class DeltaIngestionService extends DeltaIngestionGrpc.DeltaIngestionImpl
             // Mirror the schema version into the sync state so GetSyncState and SessionStart
             // validation see the version the server actually holds.
             syncStateService.recordSchemaVersion(siteId, saved.getSchemaVersion());
+            // A schema with tables is one of the first requests that give a site with no folders
+            // its folder `default` (#410, CR §2.3 path 2).
+            if (request.getTablesCount() > 0) {
+                siteFolderService.ensureDefaultFolder(siteId);
+            }
             Instant updated = saved.getUpdatedAt().toInstant(ZoneOffset.UTC);
             responseObserver.onNext(SchemaResponse.newBuilder()
                     .setSchemaVersion(saved.getSchemaVersion())
@@ -639,6 +648,11 @@ public class DeltaIngestionService extends DeltaIngestionGrpc.DeltaIngestionImpl
                             RecoveryAction.NEED_REBASELINE);
                     return;
                 }
+
+                // A session is the other first request that gives a site with no folders its
+                // folder `default` (#410, CR §2.3 path 2). Past the epoch guard, so a refused stale
+                // session creates nothing; a site that already has folders is left alone.
+                siteFolderService.ensureDefaultFolder(siteId);
 
                 // Resume: a DELTA reconnect re-attaches to a session that dropped mid-stream and
                 // replays from the staged watermark, rather than re-sending everything (T5.1). A

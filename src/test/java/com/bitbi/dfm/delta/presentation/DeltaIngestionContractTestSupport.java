@@ -62,6 +62,8 @@ abstract class DeltaIngestionContractTestSupport {
     protected final ChangelogSegmentService changelogSegmentService = mock(ChangelogSegmentService.class);
     protected final SiteSchemaService siteSchemaService = mock(SiteSchemaService.class);
     protected final DeltaRebaselineService rebaselineService = mock(DeltaRebaselineService.class);
+    protected final com.bitbi.dfm.site.application.SiteFolderService siteFolderService =
+            mock(com.bitbi.dfm.site.application.SiteFolderService.class);
 
     private Server server;
     private ManagedChannel channel;
@@ -85,7 +87,7 @@ abstract class DeltaIngestionContractTestSupport {
                         mock(DeltaEgressWorker.class), rebaselineService, mock(com.bitbi.dfm.delta.application.CheckpointDueService.class)));
         DeltaIngestionService service = new DeltaIngestionService(
                 syncStateService, batchLifecycle, siteSchemaService, commitService, rebaselineService,
-                new DeltaMetrics(new SimpleMeterRegistry()),
+                siteFolderService, new DeltaMetrics(new SimpleMeterRegistry()),
                 2000000, Long.MAX_VALUE, 3900000L, 300000L, 16777216L,
                 // 033: snapshot seal pinned to 100 so seal behaviour is observable in a 250-record
                 // test; the shipped default is far higher (DeltaIngestionSnapshotSealConfigTest).
