@@ -4,5 +4,5 @@
 
 - [x] T01 V63: `site_folders` + constraints + backfill `default`; `site_sync_state` legacy columns — `SiteFoldersMigrationIntegrationTest`
 - [x] T02 `SiteFolder` aggregate, repository, `SiteFolderService.ensureDefaultFolder` (once, concurrent) — `SiteFolderServiceIntegrationTest`
-- [ ] T03 Second path: `SubmitSchema` with tables and `SessionStart` create `default` — `DeltaIngestionService` tests
+- [x] T03 Second path: `SubmitSchema` with tables and `SessionStart` create `default` — `DeltaIngestionDefaultFolderContractTest`, `DeltaIngestionSubmitSchemaContractTest`, `DeltaIngestionGetSyncStateContractTest`
 - [ ] T04 Docs: `docs/delta-client-v2-guide.md`, journals (CLAUDE.md, AGENTS.md), migration pointers

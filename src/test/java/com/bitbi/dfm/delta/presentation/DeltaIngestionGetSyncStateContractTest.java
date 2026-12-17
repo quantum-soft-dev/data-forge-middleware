@@ -41,6 +41,8 @@ class DeltaIngestionGetSyncStateContractTest {
     private static final UUID SITE = UUID.randomUUID();
 
     private final SiteSyncStateRepository repository = mock(SiteSyncStateRepository.class);
+    private final com.bitbi.dfm.site.application.SiteFolderService siteFolderService =
+            mock(com.bitbi.dfm.site.application.SiteFolderService.class);
     private Server server;
     private ManagedChannel channel;
     private DeltaIngestionGrpc.DeltaIngestionBlockingStub stub;
@@ -51,6 +53,7 @@ class DeltaIngestionGetSyncStateContractTest {
                 new DeltaSyncStateService(repository, mock(com.bitbi.dfm.delta.application.CheckpointDueService.class)), mock(BatchLifecycleService.class),
                 mock(SiteSchemaService.class), mock(DeltaSessionCommitService.class),
                 mock(com.bitbi.dfm.delta.application.DeltaRebaselineService.class),
+                siteFolderService,
                 new DeltaMetrics(new SimpleMeterRegistry()), 2000000, Long.MAX_VALUE, 3900000L, 300000L, 16777216L, 500, 25000);
         String name = InProcessServerBuilder.generateName();
         server = InProcessServerBuilder.forName(name)
@@ -78,6 +81,8 @@ class DeltaIngestionGetSyncStateContractTest {
         assertEquals(0L, response.getLastCheckpointSeq());
         assertEquals(0, response.getSchemaVersion());
         assertEquals(RecoveryAction.PROCEED, response.getAction());
+        // GetSyncState is not one of the first requests that create default (#410, CR §2.3).
+        verify(siteFolderService, never()).ensureDefaultFolder(any());
     }
 
     @Test

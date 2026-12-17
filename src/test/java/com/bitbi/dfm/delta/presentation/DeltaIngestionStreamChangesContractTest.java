@@ -1040,7 +1040,7 @@ class DeltaIngestionStreamChangesContractTest extends DeltaIngestionContractTest
                         changelogSegmentService, syncStateService, batchLifecycle,
                         mock(com.bitbi.dfm.delta.application.DeltaEgressWorker.class), rebaselineService, mock(com.bitbi.dfm.delta.application.CheckpointDueService.class)));
         DeltaIngestionService capped = new DeltaIngestionService(
-                syncStateService, batchLifecycle, siteSchemaService, commitService, rebaselineService,
+                syncStateService, batchLifecycle, siteSchemaService, commitService, rebaselineService, siteFolderService,
                 // cap = 2 records; the snapshot seal must stay below it (#130) — irrelevant to this
                 // DELTA session, but the constructor now refuses the inverted pair outright.
                 new DeltaMetrics(new SimpleMeterRegistry()), 2, Long.MAX_VALUE, 3900000L, 300000L, 16777216L, 500, 1);
@@ -1087,7 +1087,7 @@ class DeltaIngestionStreamChangesContractTest extends DeltaIngestionContractTest
                         mock(com.bitbi.dfm.delta.application.DeltaEgressWorker.class), rebaselineService, mock(com.bitbi.dfm.delta.application.CheckpointDueService.class)));
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
         DeltaIngestionService capped = new DeltaIngestionService(
-                syncStateService, batchLifecycle, siteSchemaService, commitService, rebaselineService,
+                syncStateService, batchLifecycle, siteSchemaService, commitService, rebaselineService, siteFolderService,
                 new DeltaMetrics(registry), 2000000, budget, 3900000L, 300000L, 1L,
                 500, 100); // seal < tiny budget
         String name = InProcessServerBuilder.generateName();
@@ -1126,7 +1126,7 @@ class DeltaIngestionStreamChangesContractTest extends DeltaIngestionContractTest
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
                 () -> new DeltaIngestionService(
                         mock(DeltaSyncStateService.class), batchLifecycle, siteSchemaService,
-                        mock(DeltaSessionCommitService.class), rebaselineService,
+                        mock(DeltaSessionCommitService.class), rebaselineService, siteFolderService,
                         new DeltaMetrics(new SimpleMeterRegistry()),
                         2000000, 100L, 3900000L, 300000L, 100L, 500, 100)); // seal == budget
         assertTrue(e.getMessage().contains("continuous-seal-bytes"), e.getMessage());
@@ -1153,7 +1153,7 @@ class DeltaIngestionStreamChangesContractTest extends DeltaIngestionContractTest
                         changelogSegmentService, syncStateService, batchLifecycle,
                         mock(com.bitbi.dfm.delta.application.DeltaEgressWorker.class), rebaselineService, mock(com.bitbi.dfm.delta.application.CheckpointDueService.class)));
         DeltaIngestionService tight = new DeltaIngestionService(
-                syncStateService, batchLifecycle, siteSchemaService, commitService, rebaselineService,
+                syncStateService, batchLifecycle, siteSchemaService, commitService, rebaselineService, siteFolderService,
                 new DeltaMetrics(new SimpleMeterRegistry()), 2000000, budget, 3900000L, 300000L, sealBytes, 500, 100);
         String name = InProcessServerBuilder.generateName();
         Server srv = InProcessServerBuilder.forName(name).directExecutor()
@@ -1212,7 +1212,7 @@ class DeltaIngestionStreamChangesContractTest extends DeltaIngestionContractTest
                         changelogSegmentService, syncStateService, batchLifecycle,
                         mock(com.bitbi.dfm.delta.application.DeltaEgressWorker.class), rebaselineService, mock(com.bitbi.dfm.delta.application.CheckpointDueService.class)));
         DeltaIngestionService timed = new DeltaIngestionService(
-                syncStateService, batchLifecycle, siteSchemaService, commitService, rebaselineService,
+                syncStateService, batchLifecycle, siteSchemaService, commitService, rebaselineService, siteFolderService,
                 new DeltaMetrics(new SimpleMeterRegistry()), 2000000, Long.MAX_VALUE, 3900000L, 0L, 16777216L, 500, 100); // seal on every record
         String name = InProcessServerBuilder.generateName();
         Server srv = InProcessServerBuilder.forName(name).directExecutor()
@@ -1256,7 +1256,7 @@ class DeltaIngestionStreamChangesContractTest extends DeltaIngestionContractTest
                         changelogSegmentService, syncStateService, batchLifecycle,
                         mock(com.bitbi.dfm.delta.application.DeltaEgressWorker.class), rebaselineService, mock(com.bitbi.dfm.delta.application.CheckpointDueService.class)));
         DeltaIngestionService sized = new DeltaIngestionService(
-                syncStateService, batchLifecycle, siteSchemaService, commitService, rebaselineService,
+                syncStateService, batchLifecycle, siteSchemaService, commitService, rebaselineService, siteFolderService,
                 new DeltaMetrics(new SimpleMeterRegistry()), 2000000, Long.MAX_VALUE, 3900000L, 300000L,
                 sealBytes, 500, 100);
         String name = InProcessServerBuilder.generateName();
@@ -1356,7 +1356,7 @@ class DeltaIngestionStreamChangesContractTest extends DeltaIngestionContractTest
                         changelogSegmentService, syncStateService, batchLifecycle,
                         mock(com.bitbi.dfm.delta.application.DeltaEgressWorker.class), rebaselineService, mock(com.bitbi.dfm.delta.application.CheckpointDueService.class)));
         DeltaIngestionService capped = new DeltaIngestionService(
-                syncStateService, batchLifecycle, siteSchemaService, commitService, rebaselineService,
+                syncStateService, batchLifecycle, siteSchemaService, commitService, rebaselineService, siteFolderService,
                 new DeltaMetrics(new SimpleMeterRegistry()), 150, Long.MAX_VALUE, 3900000L, 300000L,
                 16777216L, 500, 100);
         String name = InProcessServerBuilder.generateName();
